@@ -20,7 +20,7 @@ const VerifyEmailPage = () => {
       return location.state.pendingRegistration;
     }
     try {
-      const saved = sessionStorage.getItem('localgo_pending_registration');
+      const saved = sessionStorage.getItem('localgo_pending_registration_meta');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (!queryEmail || parsed?.payload?.email === queryEmail.trim().toLowerCase()) {
@@ -32,7 +32,9 @@ const VerifyEmailPage = () => {
   }, [location.state, queryEmail]);
 
   const email = pendingRegistration?.payload?.email || queryEmail || '';
+  const needsPasswordReentry = !isExistingVerification && Boolean(pendingRegistration) && !pendingRegistration?.payload?.password;
 
+  const [reenteredPassword, setReenteredPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [verifiedToken, setVerifiedToken] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -55,6 +57,12 @@ const VerifyEmailPage = () => {
 
     if (!email || (!isExistingVerification && !pendingRegistration)) {
       setError('Registration details are missing. Please restart signup.');
+      return;
+    }
+
+    const effectivePassword = pendingRegistration?.payload?.password || reenteredPassword;
+    if (!isExistingVerification && (!effectivePassword || effectivePassword.length < 6)) {
+      setError('Please re-enter your password (min 6 characters) to complete registration.');
       return;
     }
 
@@ -88,12 +96,13 @@ const VerifyEmailPage = () => {
 
       const registrationPayload = {
         ...pendingRegistration.payload,
+        password: effectivePassword,
         otpVerificationToken: verificationToken,
       };
 
       const createdUser = await registerProvider(registrationPayload);
 
-      sessionStorage.removeItem('localgo_pending_registration');
+      sessionStorage.removeItem('localgo_pending_registration_meta');
       showToast.success('Partner account created!');
       setPendingConfirmation(createdUser || pendingRegistration.payload);
     } catch (err) {
@@ -213,6 +222,21 @@ const VerifyEmailPage = () => {
             Enter the 6-digit code sent to <span className="font-semibold text-brand-ink dark:text-brand-yellow">{email}</span>
           </p>
         </div>
+
+        {needsPasswordReentry && (
+          <div className="space-y-1.5">
+            <label className="block text-ds-12 font-semibold text-gray-700 dark:text-gray-300">
+              Page reloaded — please re-enter your password
+            </label>
+            <input
+              type="password"
+              value={reenteredPassword}
+              onChange={(e) => setReenteredPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full h-11 px-3.5 rounded-input border border-gray-200 dark:border-gray-600/40 bg-brand-white dark:bg-brand-ink text-ds-14 text-brand-ink dark:text-brand-white focus:outline-none focus:border-brand-yellow"
+            />
+          </div>
+        )}
 
         <OtpInput
           length={6}

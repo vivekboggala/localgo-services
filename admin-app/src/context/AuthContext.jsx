@@ -73,8 +73,8 @@ export const AuthProvider = ({ children }) => {
       if (fbUser) {
         setFirebaseUser(fbUser);
         try {
-          const idToken = await fbUser.getIdToken();
-          localStorage.setItem('localgo_token', idToken);
+          await fbUser.getIdToken();
+          localStorage.removeItem('localgo_token');
           await fetchProfile();
         } catch (e) {
           console.warn('Error fetching admin token:', e);
@@ -93,8 +93,8 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const idToken = await cred.user.getIdToken();
-      localStorage.setItem('localgo_token', idToken);
+      await cred.user.getIdToken();
+      localStorage.removeItem('localgo_token');
       setFirebaseUser(cred.user);
 
       const res = await api.get('/auth/me');

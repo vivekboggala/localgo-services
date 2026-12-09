@@ -32,13 +32,12 @@ api.interceptors.request.use(
       config.url = `/api${config.url.startsWith('/') ? '' : '/'}${config.url}`;
     }
 
-    let token = localStorage.getItem('localgo_token');
+    let token = null;
     if (auth?.currentUser) {
       try {
         token = await auth.currentUser.getIdToken();
-        localStorage.setItem('localgo_token', token);
       } catch (e) {
-        // Fallback to cached token
+        token = null;
       }
     }
     if (token) {

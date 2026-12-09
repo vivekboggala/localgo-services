@@ -17,19 +17,47 @@ const userPulseIcon = L.divIcon({
   iconAnchor: [14, 14],
 });
 
+const isSafeHttpsUrl = (url) => {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 const createAvatarMarkerIcon = (provider, isSelected) => {
   const ringColor = provider.available ? '#12B76A' : '#9A9AA5';
   const outerHalo = isSelected ? '0 0 0 4px #FFC700, 0 8px 18px rgba(11,11,15,0.35)' : '0 4px 12px rgba(11,11,15,0.25)';
   const size = isSelected ? 48 : 40;
-  const avatarUrl = provider.avatarUrl || getProviderAvatar(provider.name);
+  const rawUrl = provider.avatarUrl;
+  const safeAvatarUrl = isSafeHttpsUrl(rawUrl) ? rawUrl.trim() : getProviderAvatar(provider.name);
+
+  const wrapper = document.createElement('div');
+  wrapper.style.width = `${size}px`;
+  wrapper.style.height = `${size}px`;
+  wrapper.style.borderRadius = '9999px';
+  wrapper.style.border = `3px solid ${ringColor}`;
+  wrapper.style.background = '#FFFFFF';
+  wrapper.style.overflow = 'hidden';
+  wrapper.style.boxShadow = outerHalo;
+  wrapper.style.display = 'flex';
+  wrapper.style.alignItems = 'center';
+  wrapper.style.justifyContent = 'center';
+  wrapper.style.transition = 'all 150ms ease';
+
+  const img = document.createElement('img');
+  img.src = safeAvatarUrl;
+  img.alt = '';
+  img.style.width = '100%';
+  img.style.height = '100%';
+  img.style.objectFit = 'cover';
+  wrapper.appendChild(img);
 
   return L.divIcon({
     className: 'localgo-provider-pin',
-    html: `
-      <div style="width:${size}px;height:${size}px;border-radius:9999px;border:3px solid ${ringColor};background:#FFFFFF;overflow:hidden;box-shadow:${outerHalo};display:flex;align-items:center;justify-content:center;transition:all 150ms ease;">
-        <img src="${avatarUrl}" alt="" style="width:100%;height:100%;object-fit:cover;" />
-      </div>
-    `,
+    html: wrapper,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
@@ -148,6 +176,9 @@ export const ProviderMap = ({
                       <div className="font-bold text-xs text-brand-ink">{p.name}</div>
                       <div className="text-[11px] text-gray-600">
                         {p.rating > 0 ? `${Number(p.rating).toFixed(1)} ★` : 'New'} &bull; {formatCurrency(p.startingPrice)}
+                      </div>
+                      <div className="text-[10px] text-gray-400">
+                        {p.serviceArea || p.city || 'Approximate service area'}
                       </div>
                       <button
                         type="button"

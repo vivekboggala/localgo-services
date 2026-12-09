@@ -35,22 +35,9 @@ export const AuthProvider = ({ children }) => {
     }
   });
 
-  const [firebaseUser, setFirebaseUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('localgo_user');
-      if (saved) {
-        const u = JSON.parse(saved);
-        if (u && u.id) {
-          return { uid: u.id, email: u.email, getIdToken: async () => localStorage.getItem('localgo_token') || '' };
-        }
-      }
-      return null;
-    } catch (e) {
-      return null;
-    }
-  });
+  const [firebaseUser, setFirebaseUser] = useState(null);
 
-  const [loading, setLoading] = useState(() => !localStorage.getItem('localgo_user'));
+  const [loading, setLoading] = useState(true);
 
   const fetchProfile = async () => {
     try {
@@ -71,8 +58,8 @@ export const AuthProvider = ({ children }) => {
       if (fbUser) {
         setFirebaseUser(fbUser);
         try {
-          const idToken = await fbUser.getIdToken();
-          localStorage.setItem('localgo_token', idToken);
+          await fbUser.getIdToken();
+          localStorage.removeItem('localgo_token');
           const profile = await fetchProfile();
           if (profile && profile.emailVerified === false) {
             await signOut(auth);
@@ -98,8 +85,8 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const idToken = await cred.user.getIdToken();
-      localStorage.setItem('localgo_token', idToken);
+      await cred.user.getIdToken();
+      localStorage.removeItem('localgo_token');
       setFirebaseUser(cred.user);
 
       const profile = await fetchProfile();
@@ -143,8 +130,8 @@ export const AuthProvider = ({ children }) => {
     }
 
     const cred = await signInWithEmailAndPassword(auth, formData.email.trim(), formData.password);
-    const idToken = await cred.user.getIdToken();
-    localStorage.setItem('localgo_token', idToken);
+    await cred.user.getIdToken();
+    localStorage.removeItem('localgo_token');
     setFirebaseUser(cred.user);
 
     const createdUser = res.data.data.user;
@@ -160,8 +147,8 @@ export const AuthProvider = ({ children }) => {
     }
 
     const cred = await signInWithEmailAndPassword(auth, formData.email.trim(), formData.password);
-    const idToken = await cred.user.getIdToken();
-    localStorage.setItem('localgo_token', idToken);
+    await cred.user.getIdToken();
+    localStorage.removeItem('localgo_token');
     setFirebaseUser(cred.user);
 
     const createdUser = res.data.data.user;

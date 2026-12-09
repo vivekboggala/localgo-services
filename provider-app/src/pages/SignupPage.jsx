@@ -198,7 +198,11 @@ export const SignupPage = () => {
         email: cleanEmail,
         purpose: 'EMAIL_VERIFICATION',
       });
-      sessionStorage.setItem('localgo_pending_registration', JSON.stringify(pendingRegistration));
+      const { password: _omitted, ...safePayload } = pendingRegistration.payload;
+      sessionStorage.setItem(
+        'localgo_pending_registration_meta',
+        JSON.stringify({ role: pendingRegistration.role, payload: safePayload })
+      );
       showToast.success('Verification code sent to your email!');
       navigate(`/verify-email?email=${encodeURIComponent(cleanEmail)}`, {
         state: { pendingRegistration },

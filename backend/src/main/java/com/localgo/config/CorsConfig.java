@@ -1,6 +1,7 @@
 package com.localgo.config;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
@@ -19,12 +20,25 @@ import java.util.stream.Collectors;
 @Slf4j
 public class CorsConfig {
 
-    private static final List<String> DEFAULT_ALLOWED_ORIGINS = List.of(
+    private static final List<String> BASE_ALLOWED_ORIGINS = List.of(
             "http://localhost:*",
             "http://127.0.0.1:*",
-            "https://localgo-services.vercel.app",
-            "https://*.vercel.app"
+            "https://localgo-services.vercel.app"
     );
+
+    @Value("${app.cors.allow-preview:false}")
+    private boolean allowPreview = false;
+
+    @Value("${app.cors.allowed-origins:}")
+    private String configuredAllowedOrigins = "";
+
+    public void setAllowPreview(boolean allowPreview) {
+        this.allowPreview = allowPreview;
+    }
+
+    public void setConfiguredAllowedOrigins(String configuredAllowedOrigins) {
+        this.configuredAllowedOrigins = configuredAllowedOrigins;
+    }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
@@ -32,19 +46,24 @@ public class CorsConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowCredentials(true);
 
-        String allowedOriginsEnv = System.getenv("CORS_ALLOWED_ORIGINS");
-        Set<String> originSet = new LinkedHashSet<>(DEFAULT_ALLOWED_ORIGINS);
+        Set<String> originSet = new LinkedHashSet<>(BASE_ALLOWED_ORIGINS);
+        if (allowPreview) {
+            originSet.add("https://*.vercel.app");
+        }
 
-        if (allowedOriginsEnv != null && !allowedOriginsEnv.trim().isEmpty()) {
-            List<String> envOrigins = Arrays.stream(allowedOriginsEnv.split(","))
+        String rawEnv = (configuredAllowedOrigins != null && !configuredAllowedOrigins.isBlank())
+                ? configuredAllowedOrigins
+                : System.getenv("CORS_ALLOWED_ORIGINS");
+
+        if (rawEnv != null && !rawEnv.trim().isEmpty()) {
+            List<String> envOrigins = Arrays.stream(rawEnv.split(","))
                     .map(String::trim)
                     .filter(s -> !s.isEmpty())
                     .collect(Collectors.toList());
             originSet.addAll(envOrigins);
-            log.info("CORS allowed origins configured (merged with defaults): {}", originSet);
-        } else {
-            log.info("CORS_ALLOWED_ORIGINS not set, using default allowed origins: {}", originSet);
         }
+
+        log.info("CORS allowed origins configured (allowPreview={}): {}", allowPreview, originSet);
 
         List<String> origins = new ArrayList<>(originSet);
         config.setAllowedOriginPatterns(origins);
