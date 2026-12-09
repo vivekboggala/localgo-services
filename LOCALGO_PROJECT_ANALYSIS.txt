@@ -572,9 +572,18 @@ A. Required Environment Variable NAMES (no values)
 
 - Backend (Render):
   - `FIREBASE_CREDENTIALS_JSON` (or `FIREBASE_CREDENTIALS_PATH` / `/etc/secrets/...`): Firebase Admin SDK service account
-  - `APP_FIREBASE_PROJECT_ID`: Firebase project ID
-  - `CORS_ALLOWED_ORIGINS`: Comma-separated allowed frontend origins
-  - `DEMO_PROVIDER_PASSWORD`: Password for seeded demo accounts (optional; skipped if unset)
+  - `APP_FIREBASE_PROJECT_ID`: Firebase project ID (`localgo-824dd` in prod)
+  - `CORS_ALLOWED_ORIGINS`: Comma-separated exact allowed frontend origins (no `*.vercel.app` wildcard unless `APP_CORS_ALLOW_PREVIEW=true`)
+  - `APP_CORS_ALLOW_PREVIEW`: Set `true` only if Vercel preview deployments need CORS access (default `false`)
+  - `APP_SEED_ENABLED`: Keep `false` in production (`true` in `dev` profile only)
+  - `APP_DEMO_VISIBLE`: Keep `false` in production (`true` in `dev` profile only)
+  - `DEMO_PROVIDER_PASSWORD`: Password for seeded demo provider accounts only (never used for admin; skipped if unset)
+  - `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`: Separate admin bootstrap credentials when seeding is enabled (skipped if unset; never modifies existing admins)
+  - `APP_DISPATCH_ENABLED` / `APP_STUCK_MONITOR_ENABLED` / `APP_PROVIDER_STATS_ENABLED`: Keep `false` unless enabling dormant background schedulers
+  - `APP_BOOKING_MAX_EXTRA_PAISE`: Max extra charges in paise (default `5000000`)
+  - `APP_BOOKING_MAX_CONCURRENT_REQUESTED`: Max pending requests per user (default `3`)
+  - `APP_BOOKING_MAX_CANCELLATIONS_24H`: Max cancellations per user in 24h (default `5`)
+  - `APP_PAYMENT_UTR_REGEX`: Stopgap UTR validation regex (default `^[A-Za-z0-9]{12}$`)
   - `BREVO_API_KEY` / `RESEND_API_KEY` / `EMAIL_WEBHOOK_URL`: HTTPS email delivery provider for OTPs
   - `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`: Optional SMTP fallback credentials
   - `DEV_OTP_LOGGING`: Keep `false` in production
@@ -592,28 +601,31 @@ A. Required Environment Variable NAMES (no values)
   - `VITE_ADMIN_APP_URL` (`customer-app` only): Deployed Admin Vercel URL
 
 B. Ordered Deploy Checklist & Rollback Notes
-  1. Merge / verify branch: Ensure `main` passes GitHub Actions CI (`mvn -B test`,
-     Firestore rules tests, and all 3 `npm run build` jobs).
-     - Rollback: `git revert` merge commit on `main`.
-  2. Deploy Backend (Render): Push `main` and confirm Render Docker build
-     succeeds and `/api/services` responds HTTP 200.
-     - Rollback: Redeploy previous healthy Render commit from dashboard.
-  3. Booking OTP Migration: Run `node scripts/migrate-booking-otp-secrets.mjs`
-     (dry-run first, then `--execute`) to isolate legacy `startOtp` into
-     `bookings/{id}/secrets/otp`.
-     - Rollback: Script is idempotent; no destructive deletion of booking docs.
-  4. Provider Private Fields Migration: Run
-     `node scripts/migrate-provider-private-fields.mjs` (dry-run first, then
-     `--execute`) to move `email`/`phone` from `providers/{id}` to
-     `provider_private/{id}`.
-     - Rollback: Restore `email`/`phone` from `provider_private/{id}` if needed.
-  5. Deploy Firestore Rules & Indexes:
-     `firebase deploy --only firestore:rules,firestore:indexes`
-     - Rollback: Re-deploy previous `firestore.rules` from prior commit.
-  6. Deploy Vercel Frontends: Trigger/verify production builds for `customer-app`,
-     `provider-app`, and `admin-app` (confirming Root Directory per project).
-     - Rollback: Promote previous Vercel deployment to Production.
-  7. Smoke Test: Run post-deploy checks below.
+  1. Backup Production Firestore:
+     - `gcloud firestore export gs://<BACKUP_BUCKET>/pre-migration-$(date +%Y%m%d)`
+     - Enable Point-in-Time Recovery (PITR) in GCP Console -> Firestore.
+     - Rollback: `gcloud firestore import gs://<BACKUP_BUCKET>/pre-migration-...`
+  2. Maintenance Notice (ONLY if real users exist on production):
+     - Display maintenance banner / pause new bookings during the migration window.
+     - Rollback: Remove maintenance notice.
+  3. Deploy Backend (Render) FIRST (dual-read/dual-write compatible):
+     - Confirm Render Docker build succeeds (no credential JSON baked in), `/actuator/health` returns `{"status":"UP"}` (200), and `/api/services` returns 200.
+     - Configure a free external uptime monitor (e.g. UptimeRobot / cron-job.org) to ping `GET /actuator/health` every 10-14 minutes to reduce Render free-tier cold sleeps.
+     - Rollback: Redeploy previous healthy Render commit from Render Dashboard.
+  4. Run Idempotent Firestore Migrations (dry-run first, then `--apply --project=<id>`):
+     - `cd scripts && npm install`
+     - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-otp-secrets.mjs` -> then `--apply --project=localgo-824dd`
+     - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-provider-private-fields.mjs` -> then `--apply --project=localgo-824dd`
+     - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-contact-private.mjs` -> then `--apply --project=localgo-824dd`
+     - Rollback: `provider_private`, `secrets/otp`, and `private/contact` preserve all original fields; re-run or restore from step 1 backup if needed.
+  5. Deploy Firestore Rules & Indexes (AFTER migrations complete):
+     - `firebase deploy --only firestore:rules,firestore:indexes`
+     - Rollback: `git checkout <prev-commit> -- firestore.rules firestore.indexes.json && firebase deploy --only firestore:rules,firestore:indexes`
+  6. Deploy Vercel Frontends (`customer-app`, `provider-app`, `admin-app`):
+     - Confirm Root Directory per project and `VITE_API_BASE_URL` points to Render.
+     - Rollback: Promote previous healthy Vercel deployment to Production in Vercel Dashboard.
+  7. Smoke Test & Manual Verification:
+     - Run post-deploy checks below; manually verify Render env vars, Vercel production branches, GCP backup/PITR status, and logged-in E2E flows.
 
 C. Running Locally
   - Prerequisites: Node.js 20+, Maven, and JDK 21 on `PATH` (note: Windows
