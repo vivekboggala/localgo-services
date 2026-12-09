@@ -24,6 +24,8 @@ public class FavoriteService {
      * A set() operation on this deterministic document ID is naturally idempotent and duplicate-proof.
      */
     public void addFavorite(String customerId, String providerId) {
+        // Ensure provider exists and is visible (blocks demo providers when app.demo.visible=false)
+        providerService.getProviderById(providerId, null, null);
         String docId = customerId + "_" + providerId;
         FavoriteDoc favorite = FavoriteDoc.builder()
                 .id(docId)

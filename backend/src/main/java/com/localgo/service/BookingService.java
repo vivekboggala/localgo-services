@@ -21,6 +21,7 @@ import com.localgo.model.ProviderDoc;
 import com.localgo.model.ProviderServiceItem;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -43,6 +44,13 @@ public class BookingService {
     private final Firestore firestore;
     private final NotificationService notificationService;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    @Value("${app.demo.visible:false}")
+    private boolean demoVisible;
+
+    public void setDemoVisible(boolean demoVisible) {
+        this.demoVisible = demoVisible;
+    }
 
     public BookingService(Firestore firestore) {
         this(firestore, null);
@@ -150,6 +158,9 @@ public class BookingService {
                 ProviderDoc p = providerDoc.toObject(ProviderDoc.class);
                 if (p == null || (p.getVerificationStatus() != null && !"VERIFIED".equalsIgnoreCase(p.getVerificationStatus()))) {
                     throw new BadRequestException("Selected provider is not verified for bookings yet.");
+                }
+                if (!demoVisible && Boolean.TRUE.equals(p.getIsDemo())) {
+                    throw new ResourceNotFoundException("Provider not found: " + request.getProviderId());
                 }
                 ProviderServiceItem matchedService = null;
                 if (p != null && p.getServices() != null) {

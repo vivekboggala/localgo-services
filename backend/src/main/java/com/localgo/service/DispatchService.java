@@ -12,8 +12,10 @@ import com.localgo.model.DispatchOffer;
 import com.localgo.model.PlatformConfig;
 import com.localgo.model.ProviderDoc;
 import com.localgo.util.GeoUtils;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -34,13 +36,14 @@ import java.util.stream.Collectors;
  */
 @Service
 @Slf4j
-@AllArgsConstructor
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.dispatch.enabled", havingValue = "true", matchIfMissing = false)
 public class DispatchService {
     private final Firestore firestore;
     private final PlatformConfigService configService;
     private final SystemLockHelper lockHelper;
     private final RateLimiterService rateLimiterService;
-    private final ProviderStatsService providerStatsService;
+    private final ObjectProvider<ProviderStatsService> providerStatsServiceProvider;
     private final BookingStateMachine bookingStateMachine;
 
     private static final String OFFERS_COLLECTION = "dispatch_offers";
@@ -185,7 +188,8 @@ public class DispatchService {
             p.setId(doc.getId());
             if (p.getLastSeenAt() != null && (now - p.getLastSeenAt()) > 120_000) continue;
             if (rejected.contains(p.getId())) continue;
-            if (providerStatsService.isSuspended(p.getId())) continue;
+            ProviderStatsService stats = providerStatsServiceProvider.getIfAvailable();
+            if (stats != null && stats.isSuspended(p.getId())) continue;
             all.add(p);
         }
         return all;
@@ -246,7 +250,10 @@ public class DispatchService {
                 return true;
             }).get();
             if (accepted) {
-                providerStatsService.recordAccepted(providerUid);
+                ProviderStatsService stats = providerStatsServiceProvider.getIfAvailable();
+                if (stats != null) {
+                    stats.recordAccepted(providerUid);
+                }
             }
             return accepted;
         } catch (Exception e) {

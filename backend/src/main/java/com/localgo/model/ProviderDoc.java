@@ -36,5 +36,6 @@ public class ProviderDoc {
     private Boolean available;
     private Boolean manualOffline;
     private Long lastSeenAt;
+    private Boolean isDemo;
     private List<ProviderServiceItem> services;
 }

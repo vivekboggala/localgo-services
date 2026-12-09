@@ -1,5 +1,6 @@
 package com.localgo.config;
 
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.firestore.Firestore;
 import com.google.firebase.FirebaseApp;
@@ -33,6 +34,26 @@ public class FirebaseConfig {
     @PostConstruct
     public void initFirebase() throws IOException {
         if (FirebaseApp.getApps().isEmpty()) {
+            String emulatorHost = System.getenv("FIRESTORE_EMULATOR_HOST");
+            boolean hasExplicitCreds = firstNonBlank(
+                    System.getenv("FIREBASE_CREDENTIALS_JSON"),
+                    System.getenv("FIREBASE_SERVICE_ACCOUNT_JSON"),
+                    System.getenv("FIREBASE_CREDENTIALS_PATH"),
+                    System.getenv("APP_FIREBASE_CREDENTIAL_PATH"),
+                    System.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+                    credentialPath
+            ) != null;
+
+            if (!hasExplicitCreds && emulatorHost != null && !emulatorHost.isBlank()) {
+                FirebaseOptions options = FirebaseOptions.builder()
+                        .setCredentials(GoogleCredentials.create(new AccessToken("emulator-owner", null)))
+                        .setProjectId((projectId != null && !projectId.isBlank()) ? projectId : "localgo-test-emulator")
+                        .build();
+                FirebaseApp.initializeApp(options);
+                log.info("FirebaseApp initialized for Firestore Emulator ({}) with project: {}", emulatorHost, options.getProjectId());
+                return;
+            }
+
             try (InputStream is = resolveCredentialsStream()) {
                 FirebaseOptions.Builder optionsBuilder = FirebaseOptions.builder()
                         .setCredentials(GoogleCredentials.fromStream(is));

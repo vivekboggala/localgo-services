@@ -5,6 +5,7 @@ import com.google.cloud.firestore.Firestore;
 import com.localgo.model.BookingDoc;
 import com.localgo.enums.BookingStatus;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
+@ConditionalOnProperty(name = "app.stuck-monitor.enabled", havingValue = "true", matchIfMissing = false)
 public class StuckBookingMonitorService {
     private final Firestore db;
     private final CollectionReference bookingsCol;

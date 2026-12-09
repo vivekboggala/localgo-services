@@ -40,5 +40,6 @@ public class ProviderResponse {
     private Integer completedJobs;
     private Double distanceKm;
     private BigDecimal startingPrice; // in INR (converted from integer paise)
+    private Boolean isDemo;
     private List<ServiceResponse> services;
 }

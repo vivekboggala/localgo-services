@@ -7,6 +7,11 @@
 !.env.example
 *firebase-adminsdk*.json
 serviceAccount*.json
+*-credentials.json
+*.pem
+*.p12
+*.jks
+*.key
 application-local.properties
 application-prod.properties
 

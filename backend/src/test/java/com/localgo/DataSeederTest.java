@@ -97,6 +97,7 @@ class DataSeederTest {
 
         ProviderDoc blrElec = providerStore.get("demo-prov-blr-elec-1");
         assertNotNull(blrElec);
+        assertTrue(Boolean.TRUE.equals(blrElec.getIsDemo()), "Seeded demo provider must have isDemo=true");
         assertEquals("VERIFIED", blrElec.getVerificationStatus());
         assertFalse(Boolean.TRUE.equals(blrElec.getAvailable()));
         assertEquals(0, blrElec.getCompletedJobs());
@@ -119,12 +120,37 @@ class DataSeederTest {
         seeder.seedDemoProviders();
         verify(firebaseAuth, times(22)).createUser(any(UserRecord.CreateRequest.class));
 
-        // Admin account is seeded once
+        // Admin bootstrap skips when ADMIN_BOOTSTRAP_EMAIL / ADMIN_BOOTSTRAP_PASSWORD are unset
+        // (even though demoProviderPassword is set)
         seeder.seedAdminAccount();
-        UserDoc adminUser = userStore.get("demo-admin-1");
+        verify(firebaseAuth, times(22)).createUser(any(UserRecord.CreateRequest.class));
+
+        // Admin bootstrap creates admin only when ADMIN_BOOTSTRAP_EMAIL & ADMIN_BOOTSTRAP_PASSWORD are set
+        when(usersCollection.whereEqualTo(eq("email"), eq("admin-bootstrap@localgo.com"))).thenAnswer(inv -> {
+            com.google.cloud.firestore.Query q = mock(com.google.cloud.firestore.Query.class);
+            when(q.limit(1)).thenReturn(q);
+            when(q.get()).thenAnswer(g -> {
+                com.google.cloud.firestore.QuerySnapshot qs = mock(com.google.cloud.firestore.QuerySnapshot.class);
+                boolean empty = userStore.values().stream()
+                        .noneMatch(u -> "admin-bootstrap@localgo.com".equalsIgnoreCase(u.getEmail()));
+                when(qs.isEmpty()).thenReturn(empty);
+                return ApiFutures.immediateFuture(qs);
+            });
+            return q;
+        });
+        when(firebaseAuth.createUser(any(UserRecord.CreateRequest.class))).thenAnswer(inv -> {
+            counter.incrementAndGet();
+            UserRecord ur = mock(UserRecord.class);
+            lenient().when(ur.getUid()).thenReturn("bootstrapped-admin-uid");
+            return ur;
+        });
+
+        seeder.setAdminBootstrapCredentials("admin-bootstrap@localgo.com", "AdminStrongPass@123");
+        seeder.seedAdminAccount();
+        UserDoc adminUser = userStore.get("bootstrapped-admin-uid");
         assertNotNull(adminUser);
         assertEquals("ADMIN", adminUser.getRole());
-        assertEquals("admin@localgo.com", adminUser.getEmail());
+        assertEquals("admin-bootstrap@localgo.com", adminUser.getEmail());
         seeder.seedAdminAccount();
         verify(firebaseAuth, times(23)).createUser(any(UserRecord.CreateRequest.class));
     }

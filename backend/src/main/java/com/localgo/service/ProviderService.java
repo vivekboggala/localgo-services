@@ -12,6 +12,7 @@ import com.localgo.model.ProviderServiceItem;
 import com.localgo.util.GeoUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -24,6 +25,13 @@ import java.util.*;
 public class ProviderService {
 
     private final Firestore firestore;
+
+    @Value("${app.demo.visible:false}")
+    private boolean demoVisible;
+
+    public void setDemoVisible(boolean demoVisible) {
+        this.demoVisible = demoVisible;
+    }
 
     /**
      * Problem 3a: Nearby-provider geo search
@@ -78,6 +86,9 @@ public class ProviderService {
         List<ProviderResponse> results = new ArrayList<>();
 
         for (ProviderDoc candidate : candidatesMap.values()) {
+            if (!demoVisible && Boolean.TRUE.equals(candidate.getIsDemo())) {
+                continue;
+            }
             if (!"VERIFIED".equalsIgnoreCase(candidate.getVerificationStatus())) {
                 continue;
             }
@@ -193,6 +204,9 @@ public class ProviderService {
             }
             ProviderDoc doc = docSnap.toObject(ProviderDoc.class);
             if (doc != null) {
+                if (!demoVisible && Boolean.TRUE.equals(doc.getIsDemo())) {
+                    throw new ResourceNotFoundException("Provider not found with id: " + id);
+                }
                 doc.setId(id);
                 Double distance = null;
                 if (userLat != null && userLon != null && doc.getLatitude() != null && doc.getLongitude() != null) {
@@ -362,6 +376,7 @@ public class ProviderService {
                 .completedJobs(doc.getCompletedJobs() != null ? doc.getCompletedJobs() : 0)
                 .distanceKm(distanceKm != null ? roundedDistance : null)
                 .startingPrice(lowestPrice != null ? lowestPrice : BigDecimal.ZERO)
+                .isDemo(Boolean.TRUE.equals(doc.getIsDemo()))
                 .services(serviceResponses)
                 .build();
     }

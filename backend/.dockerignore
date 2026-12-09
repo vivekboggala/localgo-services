@@ -1,0 +1,11 @@
+# Exclude all credential files, keys, and local environment files from Docker build context
+*firebase-adminsdk*.json
+*-credentials.json
+serviceAccount*.json
+*.pem
+*.p12
+*.jks
+*.key
+.env
+.env.*
+target/

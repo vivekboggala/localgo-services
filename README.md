@@ -88,9 +88,13 @@ Security rules (`firestore.rules`) deny all direct client writes (`allow write: 
 
 | Variable Name | Description | Default |
 |---|---|---|
-| `FIREBASE_CREDENTIALS_PATH` / `APP_FIREBASE_CREDENTIAL_PATH` | Path to Firebase Admin SDK service account JSON (or pass JSON via `FIREBASE_CREDENTIALS_JSON`) | **Required** |
+| `FIREBASE_CREDENTIALS_PATH` / `APP_FIREBASE_CREDENTIAL_PATH` | Path to Firebase Admin SDK service account JSON kept **outside the repo** (e.g. `~/.localgo/firebase-adminsdk.json`), or pass JSON via `FIREBASE_CREDENTIALS_JSON` | **Required (prod)** |
 | `APP_FIREBASE_PROJECT_ID` | Firebase Project ID | `localgo-824dd` |
-| `DEMO_PROVIDER_PASSWORD` | Password used by `DataSeeder` for seeded demo provider/admin Firebase Auth accounts (no hardcoded fallback; credential seeding skipped if unset) | Empty |
+| `APP_SEED_ENABLED` | Enable `DataSeeder` on startup (`true` in `dev` profile only) | `false` |
+| `APP_DEMO_VISIBLE` | Expose `isDemo=true` providers in discovery, booking, and favorites (`true` in `dev` profile only) | `false` |
+| `DEMO_PROVIDER_PASSWORD` | Password used by `DataSeeder` for seeded demo provider accounts only (never used for admin; skipped if unset) | Empty |
+| `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` | Separate credentials to bootstrap a single `ADMIN` account when seeding is enabled (skipped if unset; never modifies existing admins) | Empty |
+| `APP_DISPATCH_ENABLED` / `APP_STUCK_MONITOR_ENABLED` / `APP_PROVIDER_STATS_ENABLED` | Feature flags for dormant background `@Scheduled` services | `false` |
 | `BREVO_API_KEY` / `RESEND_API_KEY` / `EMAIL_WEBHOOK_URL` | Optional HTTP transactional email providers for OTP delivery | Empty |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM` | Optional SMTP credentials for OTP delivery | Empty |
 | `DEV_OTP_LOGGING` | Log OTPs to console during local development only | `false` |
@@ -101,10 +105,12 @@ Security rules (`firestore.rules`) deny all direct client writes (`allow write: 
 
 ## Local Setup & Testing
 
+> **Credential safety**: Keep any local Firebase Admin SDK service-account JSON **outside this repository** (for example `~/.localgo/firebase-adminsdk.json` on Linux/macOS or `%USERPROFILE%\.localgo\firebase-adminsdk.json` on Windows) and point to it with `FIREBASE_CREDENTIALS_PATH` when running locally. Never place credential JSON files inside `backend/src/main/resources/` or `backend/src/test/resources/`.
+
 ```bash
-# 1. Backend tests (Java 21 + Maven)
+# 1. Backend tests against Firestore Emulator (Java 21 + Maven + Firebase CLI)
 cd backend
-mvn test
+firebase emulators:exec --only firestore --project localgo-test-emulator "mvn -B test"
 
 # 2. Firestore security rules tests (requires Java 21 + Firebase CLI)
 cd firestore-rules-tests

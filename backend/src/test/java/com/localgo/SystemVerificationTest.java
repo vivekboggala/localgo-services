@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -34,16 +35,15 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
+@ActiveProfiles("test")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class SystemVerificationTest {
 
     @BeforeAll
-    static void requireFirebaseCredentials() {
-        boolean hasCreds = (System.getenv("FIREBASE_CREDENTIALS_JSON") != null && !System.getenv("FIREBASE_CREDENTIALS_JSON").isBlank())
-                || (System.getenv("FIREBASE_CREDENTIALS_PATH") != null && !System.getenv("FIREBASE_CREDENTIALS_PATH").isBlank())
-                || (System.getenv("APP_FIREBASE_CREDENTIAL_PATH") != null && !System.getenv("APP_FIREBASE_CREDENTIAL_PATH").isBlank())
-                || new File("src/main/resources/localgo-824dd-firebase-adminsdk-fbsvc-274cd5adb8.json").exists();
-        Assumptions.assumeTrue(hasCreds, "Skipping live Firestore integration suite without Firebase credentials");
+    static void requireFirestoreEmulator() {
+        String emulatorHost = System.getenv("FIRESTORE_EMULATOR_HOST");
+        Assumptions.assumeTrue(emulatorHost != null && !emulatorHost.isBlank(),
+                "Skipping Firestore integration suite without FIRESTORE_EMULATOR_HOST");
     }
 
     @Autowired

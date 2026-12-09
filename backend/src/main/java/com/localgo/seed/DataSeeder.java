@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
@@ -25,11 +26,10 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 @Slf4j
+@ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true", matchIfMissing = false)
 public class DataSeeder implements CommandLineRunner {
 
     private static final String DEMO_MARKER_PROVIDER_ID = "demo-prov-plmnr-4";
-    private static final String DEMO_ADMIN_ID = "demo-admin-1";
-    private static final String DEMO_ADMIN_EMAIL = "admin@localgo.com";
 
     private final Firestore firestore;
     private final FirebaseAuth firebaseAuth;
@@ -37,8 +37,19 @@ public class DataSeeder implements CommandLineRunner {
     @Value("${app.seed.demo-provider-password:}")
     private String demoProviderPassword;
 
+    @Value("${app.seed.admin-email:}")
+    private String adminBootstrapEmail;
+
+    @Value("${app.seed.admin-password:}")
+    private String adminBootstrapPassword;
+
     public void setDemoProviderPassword(String demoProviderPassword) {
         this.demoProviderPassword = demoProviderPassword;
+    }
+
+    public void setAdminBootstrapCredentials(String email, String password) {
+        this.adminBootstrapEmail = email;
+        this.adminBootstrapPassword = password;
     }
 
     @Override
@@ -134,22 +145,69 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     public void seedAdminAccount() throws Exception {
-        var usersCollection = firestore.collection("users");
-        if (usersCollection.document(DEMO_ADMIN_ID).get().get().exists()) {
+        String email = (adminBootstrapEmail != null && !adminBootstrapEmail.isBlank())
+                ? adminBootstrapEmail.trim()
+                : System.getenv("ADMIN_BOOTSTRAP_EMAIL");
+        String password = (adminBootstrapPassword != null && !adminBootstrapPassword.isBlank())
+                ? adminBootstrapPassword
+                : System.getenv("ADMIN_BOOTSTRAP_PASSWORD");
+
+        if (email == null || email.isBlank() || password == null || password.isBlank()) {
+            log.info("Skipping admin account bootstrap: ADMIN_BOOTSTRAP_EMAIL / ADMIN_BOOTSTRAP_PASSWORD not set.");
             return;
         }
-        String uid = ensureFirebaseAccount(DEMO_ADMIN_ID, DEMO_ADMIN_EMAIL, "LocalGo Admin");
+
+        var usersCollection = firestore.collection("users");
+        var existingByEmailQuery = usersCollection.whereEqualTo("email", email).limit(1).get().get();
+        if (existingByEmailQuery != null && !existingByEmailQuery.isEmpty()) {
+            log.info("Admin account already exists in Firestore; skipping bootstrap without modification.");
+            return;
+        }
+
+        String uid = ensureAdminFirebaseAccount(email, password);
+        if (uid == null) {
+            return;
+        }
+        if (usersCollection.document(uid).get().get().exists()) {
+            log.info("Admin user document already exists in Firestore; skipping bootstrap without modification.");
+            return;
+        }
+
         UserDoc adminDoc = UserDoc.builder()
                 .id(uid)
                 .name("LocalGo Admin")
-                .email(DEMO_ADMIN_EMAIL)
-                .phone("+91 90000 00000")
+                .email(email)
+                .phone("")
                 .role(Role.ADMIN.name())
                 .emailVerified(true)
                 .createdAt(new Date())
                 .build();
         usersCollection.document(uid).set(adminDoc).get();
-        log.info("Seeded admin verification account: {}", DEMO_ADMIN_EMAIL);
+        log.info("Bootstrapped admin account from ADMIN_BOOTSTRAP_EMAIL.");
+    }
+
+    private String ensureAdminFirebaseAccount(String email, String password) {
+        try {
+            UserRecord existingByEmail = firebaseAuth.getUserByEmail(email);
+            if (existingByEmail != null) {
+                return existingByEmail.getUid();
+            }
+        } catch (FirebaseAuthException ignored) {
+        }
+
+        try {
+            UserRecord created = firebaseAuth.createUser(
+                    new UserRecord.CreateRequest()
+                            .setEmail(email)
+                            .setPassword(password)
+                            .setDisplayName("LocalGo Admin")
+                            .setEmailVerified(true)
+            );
+            return created != null ? created.getUid() : null;
+        } catch (FirebaseAuthException e) {
+            log.warn("Could not bootstrap admin Firebase Auth account: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -192,6 +250,7 @@ public class DataSeeder implements CommandLineRunner {
 
                 Map<String, Object> updates = new HashMap<>();
                 updates.put("completedJobs", actualCompleted);
+                updates.put("isDemo", true);
                 updates.put("email", FieldValue.delete());
                 updates.put("phone", FieldValue.delete());
 
@@ -560,6 +619,7 @@ public class DataSeeder implements CommandLineRunner {
                 .completedJobs(0)
                 .available(false)
                 .manualOffline(false)
+                .isDemo(true)
                 .services(services)
                 .build();
     }

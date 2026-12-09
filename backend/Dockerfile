@@ -3,6 +3,8 @@ WORKDIR /app
 COPY pom.xml .
 RUN mvn dependency:go-offline -B
 COPY src ./src
+# Safety net: ensure no credential JSON files are ever baked into the image
+RUN rm -f src/main/resources/*firebase-adminsdk*.json src/main/resources/*-credentials.json src/main/resources/serviceAccount*.json
 RUN mvn clean package -DskipTests -B
 
 FROM eclipse-temurin:21-jre-alpine

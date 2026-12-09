@@ -18,9 +18,18 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Run Maven Tests
+      - name: Set up Node.js 20 (for Firestore Emulator)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+      - name: Run Maven Tests against Firestore Emulator
         working-directory: backend
-        run: mvn -B test
+        env:
+          FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
+          APP_FIREBASE_PROJECT_ID: localgo-test-emulator
+        run: firebase emulators:exec --only firestore --project localgo-test-emulator "mvn -B test"
 
   firestore-rules-tests:
     name: Firestore Security Rules Tests
