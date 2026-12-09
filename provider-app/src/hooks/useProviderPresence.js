@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { providerPortalService } from '../services/providerPortalService';
 
 export const PROVIDER_AVAILABILITY_EVENT = 'localgo:provider-availability';
@@ -50,16 +50,25 @@ export const useProviderPresence = (enabled) => {
   });
   const [updating, setUpdating] = useState(false);
 
-  const sendHeartbeat = useCallback(async () => {
+  const lastSentAtRef = useRef(0);
+  const lastOnlineRef = useRef(null);
+
+  const sendHeartbeat = useCallback(async (force = false) => {
     if (!enabled) return;
+    const now = Date.now();
+    if (!force && now - lastSentAtRef.current < 45000 && lastOnlineRef.current === available) {
+      return;
+    }
     try {
       const next = await providerPortalService.updatePresence(true, false);
+      lastSentAtRef.current = Date.now();
+      lastOnlineRef.current = next;
       setAvailable(next);
       dispatchAvailabilityChange(next);
     } catch (err) {
       console.warn('Presence heartbeat failed:', err);
     }
-  }, [enabled]);
+  }, [enabled, available]);
 
   useEffect(() => {
     if (!enabled) {
@@ -68,11 +77,13 @@ export const useProviderPresence = (enabled) => {
       return;
     }
 
-    sendHeartbeat();
+    sendHeartbeat(true);
 
     const interval = setInterval(() => {
-      sendHeartbeat();
-    }, 25000);
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat(false);
+      }
+    }, 60000);
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {

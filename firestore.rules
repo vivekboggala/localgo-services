@@ -19,8 +19,14 @@ service cloud.firestore {
     }
 
     match /provider_private/{id} {
-      // Email & phone are restricted to backend Admin SDK access only
+      // Email, phone, exact address, coordinates & upiId are restricted to backend Admin SDK access only
       allow read, write: if false;
+    }
+
+    match /provider_presence/{id} {
+      // Targeted presence doc (available, manualOffline, lastActiveAt); no PII
+      allow read: if true;
+      allow write: if false;
     }
 
     match /bookings/{id} {

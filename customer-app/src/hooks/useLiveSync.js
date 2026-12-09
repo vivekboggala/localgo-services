@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
-import { doc, collection, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 
 /**
  * Keeps views synchronized with live backend state via tab focus/visibility,
- * visible polling, and optional Firestore snapshot listeners.
+ * visible REST polling (30-60s, paused when tab is hidden), and targeted
+ * Firestore snapshot listeners ONLY for the open provider or booking.
  */
 export const useLiveSync = (
   onRefresh,
-  { enabled = true, intervalMs = 30000, providerId = null, watchProviders = false } = {}
+  { enabled = true, intervalMs = 45000, providerId = null, bookingId = null } = {}
 ) => {
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
@@ -26,23 +27,32 @@ export const useLiveSync = (
     window.addEventListener('focus', trigger);
     document.addEventListener('visibilitychange', trigger);
 
-    let unsubscribeSnapshot = null;
-    let firstSnapshot = true;
-    const handleSnap = () => {
-      if (firstSnapshot) {
-        firstSnapshot = false;
-        return;
-      }
-      refreshRef.current?.();
+    const unsubscribers = [];
+    const makeHandler = () => {
+      let firstSnapshot = true;
+      return () => {
+        if (firstSnapshot) {
+          firstSnapshot = false;
+          return;
+        }
+        if (document.visibilityState === 'visible') {
+          refreshRef.current?.();
+        }
+      };
     };
 
     if (providerId) {
       try {
-        unsubscribeSnapshot = onSnapshot(doc(db, 'providers', String(providerId)), handleSnap, () => {});
+        unsubscribers.push(
+          onSnapshot(doc(db, 'provider_presence', String(providerId)), makeHandler(), () => {})
+        );
       } catch (e) {}
-    } else if (watchProviders) {
+    }
+    if (bookingId) {
       try {
-        unsubscribeSnapshot = onSnapshot(collection(db, 'providers'), handleSnap, () => {});
+        unsubscribers.push(
+          onSnapshot(doc(db, 'bookings', String(bookingId)), makeHandler(), () => {})
+        );
       } catch (e) {}
     }
 
@@ -50,7 +60,9 @@ export const useLiveSync = (
       clearInterval(interval);
       window.removeEventListener('focus', trigger);
       document.removeEventListener('visibilitychange', trigger);
-      if (unsubscribeSnapshot) unsubscribeSnapshot();
+      unsubscribers.forEach((unsub) => {
+        if (typeof unsub === 'function') unsub();
+      });
     };
-  }, [enabled, intervalMs, providerId, watchProviders]);
+  }, [enabled, intervalMs, providerId, bookingId]);
 };

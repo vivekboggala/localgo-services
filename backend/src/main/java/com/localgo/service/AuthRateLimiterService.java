@@ -1,5 +1,7 @@
 package com.localgo.service;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.localgo.exception.RateLimitExceededException;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
@@ -9,12 +11,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Per-IP and per-email Bucket4j rate limiting for public authentication and OTP endpoints.
+ * Per-IP and per-email Bucket4j rate limiting with expiring Caffeine cache
+ * for public authentication and OTP endpoints.
  */
 @Service
 @Slf4j
@@ -25,7 +26,10 @@ public class AuthRateLimiterService {
         OTP_VERIFY
     }
 
-    private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final Cache<String, Bucket> buckets = Caffeine.newBuilder()
+            .expireAfterAccess(15, TimeUnit.MINUTES)
+            .maximumSize(10_000)
+            .build();
 
     public void checkLimit(HttpServletRequest request, String email, LimitType limitType) {
         String ip = extractClientIp(request);
@@ -36,7 +40,7 @@ public class AuthRateLimiterService {
     public void checkLimit(String ip, String normalizedEmail, LimitType limitType) {
         String cleanIp = (ip != null && !ip.isBlank()) ? ip.trim() : "unknown";
         String ipKey = limitType.name() + ":ip:" + cleanIp;
-        Bucket ipBucket = buckets.computeIfAbsent(ipKey, k -> buildIpBucket(limitType));
+        Bucket ipBucket = buckets.get(ipKey, k -> buildIpBucket(limitType));
         ConsumptionProbe ipProbe = ipBucket.tryConsumeAndReturnRemaining(1);
         if (!ipProbe.isConsumed()) {
             long waitSeconds = Math.max(1L, TimeUnit.NANOSECONDS.toSeconds(ipProbe.getNanosToWaitForRefill()) + 1L);
@@ -49,7 +53,7 @@ public class AuthRateLimiterService {
 
         if (normalizedEmail != null && !normalizedEmail.isBlank()) {
             String emailKey = limitType.name() + ":email:" + normalizedEmail.trim().toLowerCase();
-            Bucket emailBucket = buckets.computeIfAbsent(emailKey, k -> buildEmailBucket(limitType));
+            Bucket emailBucket = buckets.get(emailKey, k -> buildEmailBucket(limitType));
             ConsumptionProbe emailProbe = emailBucket.tryConsumeAndReturnRemaining(1);
             if (!emailProbe.isConsumed()) {
                 long waitSeconds = Math.max(1L, TimeUnit.NANOSECONDS.toSeconds(emailProbe.getNanosToWaitForRefill()) + 1L);
@@ -63,7 +67,7 @@ public class AuthRateLimiterService {
     }
 
     public void clearAll() {
-        buckets.clear();
+        buckets.invalidateAll();
     }
 
     private Bucket buildEmailBucket(LimitType limitType) {

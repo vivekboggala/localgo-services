@@ -62,6 +62,7 @@ public class ProviderDashboardService {
             if (provider == null) {
                 provider = new ProviderDoc();
             }
+            provider.setId(providerId);
 
             // 1. Fetch pending requests
             var pendingSnap = firestore.collection("bookings")
@@ -74,7 +75,10 @@ public class ProviderDashboardService {
                 BookingDoc b = doc.toObject(BookingDoc.class);
                 if (b != null) {
                     b.setId(doc.getId());
-                    pendingRequests.add(bookingService.mapToResponse(b, null));
+                    bookingService.lazyExpireIfStale(b);
+                    if (BookingStatus.REQUESTED.name().equalsIgnoreCase(b.getStatus())) {
+                        pendingRequests.add(bookingService.mapToResponse(b, null));
+                    }
                 }
             }
 
@@ -171,7 +175,10 @@ public class ProviderDashboardService {
                 BookingDoc b = doc.toObject(BookingDoc.class);
                 if (b != null) {
                     b.setId(doc.getId());
-                    list.add(bookingService.mapToResponse(b, null));
+                    bookingService.lazyExpireIfStale(b);
+                    if (BookingStatus.REQUESTED.name().equalsIgnoreCase(b.getStatus())) {
+                        list.add(bookingService.mapToResponse(b, null));
+                    }
                 }
             }
             return list;
@@ -194,7 +201,10 @@ public class ProviderDashboardService {
                 BookingDoc b = doc.toObject(BookingDoc.class);
                 if (b != null) {
                     b.setId(doc.getId());
-                    list.add(bookingService.mapToResponse(b, null));
+                    bookingService.lazyExpireIfStale(b);
+                    if (status == null || status.name().equalsIgnoreCase(b.getStatus())) {
+                        list.add(bookingService.mapToResponse(b, null));
+                    }
                 }
             }
             list.sort((a, b) -> {
@@ -300,6 +310,9 @@ public class ProviderDashboardService {
                 throw new ResourceNotFoundException("Provider not found: " + providerId);
             }
             ProviderDoc provider = snap.toObject(ProviderDoc.class);
+            if (provider != null) {
+                provider.setId(providerId);
+            }
             boolean current = providerService.isEffectivelyAvailable(provider);
             return setAvailability(providerId, !current);
         } catch (ResourceNotFoundException e) {
@@ -310,6 +323,8 @@ public class ProviderDashboardService {
         }
     }
 
+    private static final long HEARTBEAT_DEBOUNCE_MS = 45_000L;
+
     public boolean setAvailability(String providerId, boolean next) {
         try {
             var docRef = firestore.collection("providers").document(providerId);
@@ -318,10 +333,11 @@ public class ProviderDashboardService {
                 throw new ResourceNotFoundException("Provider not found: " + providerId);
             }
             long now = System.currentTimeMillis();
-            docRef.update(Map.of(
+            firestore.collection("provider_presence").document(providerId).set(Map.of(
+                    "providerId", providerId,
                     "available", next,
                     "manualOffline", !next,
-                    "lastSeenAt", now
+                    "lastActiveAt", now
             )).get();
             return next;
         } catch (ResourceNotFoundException e) {
@@ -333,7 +349,8 @@ public class ProviderDashboardService {
     }
 
     /**
-     * Records active Provider Studio presence or explicit offline sign-out without overriding a manual offline pause.
+     * Records active Provider Studio presence in provider_presence/{id} (not providers/{id})
+     * and debounces writes unless lastActiveAt is older than 45s or online state changes.
      */
     public boolean updatePresence(String providerId, boolean online, boolean forceOnline) {
         try {
@@ -342,26 +359,46 @@ public class ProviderDashboardService {
             if (!snap.exists()) {
                 throw new ResourceNotFoundException("Provider not found: " + providerId);
             }
+
+            var presenceRef = firestore.collection("provider_presence").document(providerId);
+            var presenceSnap = presenceRef.get().get();
+            Boolean prevAvailable = presenceSnap != null && presenceSnap.exists() && presenceSnap.contains("available")
+                    ? presenceSnap.getBoolean("available")
+                    : snap.getBoolean("available");
+            Boolean prevManualOffline = presenceSnap != null && presenceSnap.exists() && presenceSnap.contains("manualOffline")
+                    ? presenceSnap.getBoolean("manualOffline")
+                    : snap.getBoolean("manualOffline");
+            Long prevLastActive = presenceSnap != null && presenceSnap.exists()
+                    ? (presenceSnap.contains("lastActiveAt") ? presenceSnap.getLong("lastActiveAt") : presenceSnap.getLong("lastSeenAt"))
+                    : snap.getLong("lastSeenAt");
+
             long now = System.currentTimeMillis();
+            boolean nextManualOffline;
+            boolean nextAvailable;
             if (!online) {
-                docRef.update(Map.of(
-                        "available", false,
-                        "manualOffline", false,
-                        "lastSeenAt", now
-                )).get();
-                return false;
+                nextAvailable = false;
+                nextManualOffline = false;
+            } else if (forceOnline || !Boolean.TRUE.equals(prevManualOffline)) {
+                nextAvailable = true;
+                nextManualOffline = false;
+            } else {
+                nextAvailable = false;
+                nextManualOffline = true;
             }
-            Boolean manualOffline = snap.getBoolean("manualOffline");
-            if (forceOnline || !Boolean.TRUE.equals(manualOffline)) {
-                docRef.update(Map.of(
-                        "available", true,
-                        "manualOffline", false,
-                        "lastSeenAt", now
+
+            boolean stateChanged = !Boolean.valueOf(nextAvailable).equals(prevAvailable)
+                    || !Boolean.valueOf(nextManualOffline).equals(prevManualOffline);
+            boolean staleTimestamp = prevLastActive == null || (now - prevLastActive) >= HEARTBEAT_DEBOUNCE_MS;
+
+            if (stateChanged || staleTimestamp) {
+                presenceRef.set(Map.of(
+                        "providerId", providerId,
+                        "available", nextAvailable,
+                        "manualOffline", nextManualOffline,
+                        "lastActiveAt", now
                 )).get();
-                return true;
             }
-            docRef.update("lastSeenAt", now).get();
-            return false;
+            return nextAvailable;
         } catch (ResourceNotFoundException e) {
             throw e;
         } catch (Exception e) {

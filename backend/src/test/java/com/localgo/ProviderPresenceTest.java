@@ -84,17 +84,25 @@ class ProviderPresenceTest {
 
     @Test
     void updatePresenceTracksHeartbeatManualPauseAndSignOut() throws Exception {
+        CollectionReference presenceCol = mock(CollectionReference.class);
+        DocumentReference presenceDocRef = mock(DocumentReference.class);
+        DocumentSnapshot presenceSnap = mock(DocumentSnapshot.class);
+
         when(firestore.collection("providers")).thenReturn(providersCollection);
         when(providersCollection.document("prov-1")).thenReturn(providerDocRef);
         when(providerDocRef.get()).thenReturn(ApiFutures.immediateFuture(providerSnapshot));
         when(providerSnapshot.exists()).thenReturn(true);
-        when(providerDocRef.update(anyMap())).thenReturn(ApiFutures.immediateFuture(writeResult));
-        when(providerDocRef.update(anyString(), any())).thenReturn(ApiFutures.immediateFuture(writeResult));
 
-        when(providerSnapshot.getBoolean("manualOffline")).thenReturn(false);
+        when(firestore.collection("provider_presence")).thenReturn(presenceCol);
+        when(presenceCol.document("prov-1")).thenReturn(presenceDocRef);
+        when(presenceDocRef.get()).thenReturn(ApiFutures.immediateFuture(presenceSnap));
+        when(presenceSnap.exists()).thenReturn(false);
+        when(presenceDocRef.set(anyMap())).thenReturn(ApiFutures.immediateFuture(writeResult));
+
+        lenient().when(providerSnapshot.getBoolean("manualOffline")).thenReturn(false);
         assertTrue(dashboardService.updatePresence("prov-1", true, false));
 
-        when(providerSnapshot.getBoolean("manualOffline")).thenReturn(true);
+        lenient().when(providerSnapshot.getBoolean("manualOffline")).thenReturn(true);
         assertFalse(dashboardService.updatePresence("prov-1", true, false));
 
         assertTrue(dashboardService.updatePresence("prov-1", true, true));

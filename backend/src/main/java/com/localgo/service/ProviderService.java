@@ -261,9 +261,11 @@ public class ProviderService {
                 doc.getServices().get(0).setStartingPrice(pricePaise);
             }
             if (request.getAvailable() != null) {
+                long now = System.currentTimeMillis();
                 doc.setAvailable(request.getAvailable());
                 doc.setManualOffline(!request.getAvailable());
-                doc.setLastSeenAt(System.currentTimeMillis());
+                doc.setLastSeenAt(now);
+                writePresenceDoc(providerId, request.getAvailable(), !request.getAvailable(), now);
             }
 
             if (request.getServiceArea() != null) doc.setServiceArea(request.getServiceArea());
@@ -288,16 +290,55 @@ public class ProviderService {
         }
     }
 
-    public static final long PRESENCE_TIMEOUT_MS = 900_000L; // 15 minutes
+    public static final long PRESENCE_TIMEOUT_MS = 90_000L; // 90 seconds
 
     /**
-     * Strict Uber/Rapido-style availability: only Online when logged in on duty with a fresh heartbeat.
+     * Server-computed online status: available AND !manualOffline AND (now - lastActiveAt < 90s).
+     * Reads from provider_presence/{id} first with fallback to legacy fields on providers/{id}.
      */
     public boolean isEffectivelyAvailable(ProviderDoc doc) {
-        if (doc == null || Boolean.TRUE.equals(doc.getManualOffline()) || !Boolean.TRUE.equals(doc.getAvailable())) {
+        if (doc == null) {
             return false;
         }
-        return doc.getLastSeenAt() != null && (System.currentTimeMillis() - doc.getLastSeenAt()) <= PRESENCE_TIMEOUT_MS;
+        Boolean available = doc.getAvailable();
+        Boolean manualOffline = doc.getManualOffline();
+        Long lastActiveAt = doc.getLastSeenAt();
+
+        if (doc.getId() != null && firestore != null) {
+            try {
+                var presenceCol = firestore.collection("provider_presence");
+                if (presenceCol != null) {
+                    var presSnap = presenceCol.document(doc.getId()).get().get();
+                    if (presSnap != null && presSnap.exists()) {
+                        if (presSnap.contains("available")) available = presSnap.getBoolean("available");
+                        if (presSnap.contains("manualOffline")) manualOffline = presSnap.getBoolean("manualOffline");
+                        Long ts = presSnap.contains("lastActiveAt") ? presSnap.getLong("lastActiveAt")
+                                : (presSnap.contains("lastSeenAt") ? presSnap.getLong("lastSeenAt") : null);
+                        if (ts != null) lastActiveAt = ts;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (Boolean.TRUE.equals(manualOffline) || !Boolean.TRUE.equals(available)) {
+            return false;
+        }
+        return lastActiveAt != null && (System.currentTimeMillis() - lastActiveAt) < PRESENCE_TIMEOUT_MS;
+    }
+
+    private void writePresenceDoc(String providerId, boolean available, boolean manualOffline, long lastActiveAt) {
+        try {
+            var presenceCol = firestore.collection("provider_presence");
+            if (presenceCol == null) return;
+            presenceCol.document(providerId).set(Map.of(
+                    "providerId", providerId,
+                    "available", available,
+                    "manualOffline", manualOffline,
+                    "lastActiveAt", lastActiveAt
+            )).get();
+        } catch (Exception e) {
+            log.warn("Failed to write provider_presence for {}: {}", providerId, e.getMessage());
+        }
     }
 
     public ProviderResponse getProviderProfileWithContact(String id) {

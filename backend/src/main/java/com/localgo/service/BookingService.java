@@ -255,10 +255,27 @@ public class BookingService {
                 if (!demoVisible && Boolean.TRUE.equals(p.getIsDemo())) {
                     throw new ResourceNotFoundException("Provider not found: " + request.getProviderId());
                 }
-                if (Boolean.TRUE.equals(p.getManualOffline())
-                        || !Boolean.TRUE.equals(p.getAvailable())
-                        || p.getLastSeenAt() == null
-                        || (clock.millis() - p.getLastSeenAt()) > ProviderService.PRESENCE_TIMEOUT_MS) {
+                Boolean effectiveAvailable = p.getAvailable();
+                Boolean effectiveManualOffline = p.getManualOffline();
+                Long effectiveLastActive = p.getLastSeenAt();
+                try {
+                    var presenceCol = firestore.collection("provider_presence");
+                    if (presenceCol != null) {
+                        var presSnap = transaction.get(presenceCol.document(request.getProviderId())).get();
+                        if (presSnap != null && presSnap.exists()) {
+                            if (presSnap.contains("available")) effectiveAvailable = presSnap.getBoolean("available");
+                            if (presSnap.contains("manualOffline")) effectiveManualOffline = presSnap.getBoolean("manualOffline");
+                            Long ts = presSnap.contains("lastActiveAt") ? presSnap.getLong("lastActiveAt")
+                                    : (presSnap.contains("lastSeenAt") ? presSnap.getLong("lastSeenAt") : null);
+                            if (ts != null) effectiveLastActive = ts;
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                if (Boolean.TRUE.equals(effectiveManualOffline)
+                        || !Boolean.TRUE.equals(effectiveAvailable)
+                        || effectiveLastActive == null
+                        || (clock.millis() - effectiveLastActive) >= ProviderService.PRESENCE_TIMEOUT_MS) {
                     throw new BadRequestException("Selected provider is currently offline.");
                 }
                 Double effectiveProvLat = providerExactLat != null ? providerExactLat : p.getLatitude();
@@ -406,6 +423,7 @@ public class BookingService {
                 if (!userId.equals(doc.getCustomerId()) && !userId.equals(doc.getProviderId())) {
                     throw new UnauthorizedException("You are not authorized to view this booking.");
                 }
+                lazyExpireIfStale(doc);
                 boolean isCustomer = userId.equals(doc.getCustomerId());
                 String startOtp = isCustomer ? resolveStartOtp(id, doc) : null;
                 return mapToResponse(doc, null, isCustomer, startOtp);
@@ -431,6 +449,7 @@ public class BookingService {
                 BookingDoc b = doc.toObject(BookingDoc.class);
                 if (b != null) {
                     b.setId(doc.getId());
+                    lazyExpireIfStale(b);
                     String otp = null;
                     if (Set.of("REQUESTED", "ACCEPTED", "ON_THE_WAY", "ARRIVED").contains(b.getStatus())) {
                         otp = resolveStartOtp(doc.getId(), b);
@@ -767,6 +786,53 @@ public class BookingService {
         } catch (Exception e) {
             log.error("Failed to confirm payment receipt for booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Error confirming payment: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Lazy expiry on read: if a REQUESTED booking is older than REQUEST_EXPIRY_MS,
+     * persist EXPIRED inside a Firestore transaction and update the in-memory doc.
+     */
+    public void lazyExpireIfStale(BookingDoc doc) {
+        if (doc == null || doc.getId() == null || doc.getCreatedAt() == null) return;
+        if (!BookingStatus.REQUESTED.name().equalsIgnoreCase(doc.getStatus())) return;
+        long cutoffMs = clock.millis() - REQUEST_EXPIRY_MS;
+        if (doc.getCreatedAt().getTime() > cutoffMs) return;
+
+        try {
+            var bookingsCol = firestore.collection("bookings");
+            if (bookingsCol == null) return;
+            var docRef = bookingsCol.document(doc.getId());
+            if (docRef == null) return;
+
+            Boolean expiredNow = firestore.runTransaction(tx -> {
+                var snap = tx.get(docRef).get();
+                if (snap == null || !snap.exists()) return false;
+                BookingDoc current = snap.toObject(BookingDoc.class);
+                if (current == null || current.getCreatedAt() == null) return false;
+                if (!BookingStatus.REQUESTED.name().equalsIgnoreCase(current.getStatus())) return false;
+                if (current.getCreatedAt().getTime() > clock.millis() - REQUEST_EXPIRY_MS) return false;
+                current.setId(doc.getId());
+                current.setStatus(BookingStatus.EXPIRED.name());
+                current.setCancellationReason("Booking request expired after 10 minutes without provider acceptance.");
+                tx.set(docRef, current);
+                return true;
+            }).get();
+
+            if (Boolean.TRUE.equals(expiredNow)) {
+                doc.setStatus(BookingStatus.EXPIRED.name());
+                doc.setCancellationReason("Booking request expired after 10 minutes without provider acceptance.");
+                notifyUser(
+                        doc.getCustomerId(),
+                        NotificationType.BOOKING_EXPIRED,
+                        "Booking Request Expired",
+                        String.format("Your %s request was not accepted within 10 minutes and has expired.",
+                                doc.getServiceName() != null ? doc.getServiceName() : "service"),
+                        doc.getId()
+                );
+            }
+        } catch (Exception e) {
+            log.debug("Skipped lazy expiry for booking {}: {}", doc.getId(), e.getMessage());
         }
     }
 

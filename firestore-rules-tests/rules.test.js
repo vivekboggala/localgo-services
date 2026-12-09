@@ -94,6 +94,12 @@ beforeEach(async () => {
         email: 'bob@example.com',
         phone: '+91 98765 43210',
       });
+      await setDoc(doc(db, 'provider_presence/provider_456'), {
+        providerId: 'provider_456',
+        available: true,
+        manualOffline: false,
+        lastActiveAt: Date.now(),
+      });
       await setDoc(doc(db, 'services/srv_1'), { name: 'Cleaning' });
       await setDoc(doc(db, 'reviews/rev_1'), { rating: 5 });
       await setDoc(doc(db, 'favorites/fav_1'), { customerId: 'customer_123' });
@@ -203,6 +209,16 @@ describe('Firestore Security Rules', () => {
 
       const customerDb = testEnv.authenticatedContext('customer_123').firestore();
       await assertFails(getDoc(doc(customerDb, 'provider_private/provider_456')));
+    });
+
+    it('clients can read provider_presence but CANNOT write to it', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      await assertSucceeds(getDoc(doc(unauthDb, 'provider_presence/provider_456')));
+      await assertFails(setDoc(doc(unauthDb, 'provider_presence/provider_456'), { available: true }));
+
+      const providerDb = testEnv.authenticatedContext('provider_456').firestore();
+      await assertSucceeds(getDoc(doc(providerDb, 'provider_presence/provider_456')));
+      await assertFails(setDoc(doc(providerDb, 'provider_presence/provider_456'), { available: false }));
     });
   });
 
