@@ -680,3 +680,291 @@ production changes, prioritize removing the committed service-account JSON from
 `backend/src/main/resources/`, running the two idempotent Firestore migration
 scripts in `scripts/`, and deploying `firestore.rules` and `firestore.indexes.json`.
 ================================================================================
+
+
+================================================================================
+10. RISK AUDIT: WHAT IS WRONG, WHAT COULD GO WRONG, PRECAUTIONS
+Generated: 2026-12-09 13:02 IST
+Branch: docs/risk-audit | Audited commit: 616ed1d
+================================================================================
+
+A. RISK REGISTER
+--------------------------------------------------------------------------------
+ID  | Area | Risk                                          | What could go wrong                                          | L | I | Evidence (file:line)                                              | Precaution or fix                                            | Effort | Who must do it
+----|------|-----------------------------------------------|--------------------------------------------------------------|---|---|-------------------------------------------------------------------|--------------------------------------------------------------|--------|---------------------------
+R01 | A    | Untracked Firebase service-account JSON on    | Local Docker builds (`COPY src ./src`) bake key into JAR;    | M | H | backend/src/main/resources/localgo-824dd-firebase-adminsdk-*.json,| Rotate key in GCP Console, delete local file from resources, | S      | Me manually in a console
+    |      | classpath + test config fallback              | accidental commit/leak grants full Admin SDK access          | backend/Dockerfile:5, backend/src/test/resources/application.prop:3| use `FIREBASE_CREDENTIALS_JSON` / `/etc/secrets/` on Render  |        | + Agent (test config)
+R02 | A    | `.gitignore` misses `*.pem`, `*.p12`, `*.jks` | Developer could accidentally commit TLS keys, keystores,     | L | H | .gitignore:5-11                                                   | Add `*.pem`, `*.p12`, `*.jks`, `*.key`, `*-credentials.json` | S      | Agent
+    |      | `*.key` and tracks `application-dev.properties`| or dev config (`DEV_OTP_LOGGING:true`)                       |                                                                   | to `.gitignore`                                              |        |
+R03 | B    | `firestore.rules` & `firestore.indexes.json`  | `DispatchService` throws `FAILED_PRECONDITION` every 5s;     | H | H | firestore.rules:8-34, firestore.indexes.json:104-109,             | Run migrations first (`--apply`), then deploy rules & indexes| S      | Me manually in a console
+    |      | not yet deployed to live Firebase             | `bookings/{id}` & `providers/{id}` remain under old rules    | SystemVerificationTest log (`dispatch_offers` index missing)      | via `firebase deploy --only firestore:rules,firestore:indexes`|        |
+R04 | B    | Missing composite indexes in `firestore.      | Admin filtered pagination (`role` filter on `users` or       | M | M | AdminService.java:318, AdminService.java:376,                     | Add `(role, __name__)` on `users` and `(status, __name__)`   | S      | Agent + Me manually in
+    |      | indexes.json` for Admin filtered pagination   | `status` filter on `bookings`) can fail with index error     | firestore.indexes.json:1-129                                      | on `bookings` to `firestore.indexes.json` and deploy         |        | console (deploy)
+R05 | B    | `useLiveSync` listens to `collection(db,      | Once new `firestore.rules` deploy, if ANY doc in `providers/`| H | H | customer-app/src/hooks/useLiveSync.js:45, firestore.rules:13-16   | Run `migrate-provider-private-fields.mjs --apply` BEFORE     | S      | Me manually in a console
+    |      | 'providers')` (all docs)                      | still has non-null `email`/`phone`, entire listener is DENIED|                                                                   | deploying `firestore.rules`                                  |        |
+R06 | C    | `SystemVerificationTest` & `FirebaseTest`     | Running `mvn test` locally reads/writes/deletes docs on LIVE | H | H | SystemVerificationTest.java:36-45, FirebaseTest.java:23-38,       | Add startup guard refusing prod `localgo-824dd` in tests;    | M      | Agent
+    |      | target live `localgo-824dd` Firestore         | production Firestore (`bookings`, `providers`, `favorites`)  | backend/src/test/resources/application.properties:3-4             | point integration tests to Firestore Emulator                |        |
+R07 | D    | `DispatchService.sweepExpiredOffers()` runs   | Loops every 5s acquiring `system_locks` & querying `dispatch_| H | H | DispatchService.java:307-357                                      | Gate `DispatchService`, `StuckBookingMonitorService`, and    | S      | Agent
+    |      | every 5s (`@Scheduled`) on dormant feature    | offers` (~50k+ ops/day idle), spamming `FAILED_PRECONDITION` |                                                                   | `ProviderStatsService` behind `@ConditionalOnProperty` flags |        |
+R08 | D    | `DataSeeder` seeds 22 `VERIFIED` demo         | Real customers can discover and book fake demo providers in  | H | H | DataSeeder.java:82-96, 257-523                                    | Add `isDemo: true` flag and disable `DataSeeder` demo seeding| S      | Agent
+    |      | providers with no `isDemo` / env guard        | production (`verificationStatus=VERIFIED`, `available=true`) |                                                                   | in production via `app.seed.enabled=false`                   |        |
+R09 | E    | `StatusUpdateRequest.extraCharges` has no     | Provider can submit huge `extraCharges` (e.g. `1e15`),       | M | H | StatusUpdateRequest.java:19-20, BookingService.java:426-431       | Add `@DecimalMax("100000.00")` and cap `extraAmountPaise`    | S      | Agent
+    |      | upper bound (`@DecimalMax`)                   | causing `long` overflow or absurd bill amounts               |                                                                   |                                                              |        |
+R10 | E    | Weak UTR validation & no uniqueness check     | Customer can enter `"123456"` or reuse a UTR across bookings | H | M | BookingService.java:484-490, PaymentSelectionRequest.java:11      | Enforce 12-digit/alphanumeric UTR regex & unique UTR check   | S      | Agent
+R11 | E    | `updateBookingStatus`, `submitPaymentSelection`| Concurrent requests (e.g. customer cancel + provider accept) | M | H | BookingService.java:375-443, 458-498, 522-545                     | Wrap status updates & payment transitions in Firestore       | M      | Agent
+    |      | & `confirmCashReceived` are non-transactional | can overwrite each other's state                             |                                                                   | `runTransaction(...)`                                        |        |
+R12 | E    | Timezone mismatch on `BookingRequest`         | Render runs in UTC; `@FutureOrPresent` allows booking "today"| M | M | BookingRequest.java:38-42, BookingService.java:73-74, 788         | Validate `scheduledDate` + `scheduledTime` against           | S      | Agent
+    |      | (`LocalDate` / `LocalTime` without `IST_ZONE`)| at 00:00-05:29 IST or booking past hours on the same day     |                                                                   | `ZoneId.of("Asia/Kolkata")` and reject past time slots       |        |
+R13 | E    | Reviews allowed without `paymentStatus==PAID` | Customer can review a completed job without paying; no cap   | M | M | ReviewService.java:50-52, BookingService.java:65-75               | Require `PAID` (or warn), add per-user daily booking/cancel  | M      | Agent
+    |      | & no per-user booking/favorite/cancel cap     | on spam bookings/cancellations to one provider               |                                                                   | rate limits                                                  |        |
+R14 | F    | `bookings/{id}` exposes `customerPhone` and   | Assigned provider `onSnapshot` receives customer phone &     | M | M | BookingService.java:183, 192, firestore.rules:24-25               | Mask `customerPhone` & exact address until `ACCEPTED`        | M      | Agent
+    |      | exact address BEFORE `ACCEPTED`               | exact home address while booking is still `REQUESTED`        |                                                                   |                                                              |        |
+R15 | F    | Public `providers/{id}` exposes exact `lat`/  | Strangers can read exact provider home coordinates, address, | M | M | ProviderService.java, ProviderDoc.java, firestore.rules:13-16     | Round public coordinates (~500m) or mask street address and  | M      | Agent
+    |      | `lng`, `address`, and `upiId`                 | and `upiId` without authentication                           |                                                                   | `upiId` until booking `COMPLETED`                            |        |
+R16 | F    | `CorsConfig` allows `https://*.vercel.app`    | Any malicious app deployed on Vercel can make credentialed   | M | M | CorsConfig.java:26, 33                                            | Restrict `CORS_ALLOWED_ORIGINS` to exact 3 production Vercel | S      | Agent + Me manually in
+    |      | wildcard with `allowCredentials(true)`        | cross-origin API calls using a user's browser session        |                                                                   | domains (remove `*.vercel.app` wildcard in prod)             |        | console (Render env)
+R17 | G    | Render free-tier sleep & in-memory Bucket4j   | Server sleep stops `@Scheduled` 10-min expiry & resets OTP   | H | M | AuthRateLimiterService.java:28, 103-128, BookingService.java:566  | Add external uptime ping (`/api/services`), lazy expiry on   | M      | Agent
+    |      | rate limiter + `isTrustedProxy` IP check      | rate-limit buckets; unknown proxy IP shares 1 bucket for all |                                                                   | read, verify Render `X-Forwarded-For` IP handling            |        |
+R18 | G    | Presence heartbeat writes every 25s per       | 1,152 writes/day per online provider; at 500-5,000 DAU,      | M | H | provider-app/src/hooks/useProviderPresence.js:75                  | Increase heartbeat interval to 60s-90s & write only when     | S      | Agent
+    |      | online provider + `collection('providers')`   | Spark free tier (20k writes / 50k reads/day) is exceeded fast| customer-app/src/hooks/useLiveSync.js:45                          | `lastActiveAt` delta > 45s; scope `providers` listener       |        |
+R19 | H    | Plaintext password stored in `sessionStorage` | Any XSS on `/signup` -> `/verify-email` can read the user's  | M | H | customer-app/src/pages/SignupPage.jsx:70,78;                      | Keep password in React navigation state only (re-prompt on   | S      | Agent
+    |      | (`localgo_pending_registration`) & tokens in  | plaintext password; `localStorage` tokens vulnerable to XSS  | provider-app/src/pages/SignupPage.jsx:180,201; AuthContext.jsx:75 | reload) and use Firebase SDK `getIdToken()` directly         |        |
+    |      | `localStorage`                                |                                                              |                                                                   |                                                              |        |
+R20 | H    | Unescaped `avatarUrl` in Leaflet `L.divIcon`  | Crafted `avatarUrl` string could inject HTML/JS into map DOM | L | M | customer-app/src/components/map/ProviderMap.jsx:29-30             | Sanitize/validate `https://` URLs or use `L.DomUtil.create`  | S      | Agent
+R21 | H    | 14 prod npm vulnerabilities (7 mod, 7 high)   | Vulnerable transitive deps (`@grpc/grpc-js`, `undici`,       | M | M | customer-app/, provider-app/, admin-app/ `package.json`           | Upgrade `firebase` & `react-router-dom` when tested; run     | M      | Agent
+    |      | in each frontend app (`npm audit --omit=dev`) | `react-router`, `websocket-driver`)                          |                                                                   | `npm audit fix` for non-breaking fixes                       |        |
+R22 | I    | Doc-vs-script flag mismatch (`--execute` vs   | Operator running documented `--execute` flag silently runs   | M | M | scripts/migrate-*.mjs:24-25 vs old docs (`--execute`)             | Standardized on `--apply` in docs; add warning for unknown   | S      | Agent
+    |      | `--apply`) & no Firestore backup/PITR plan    | dry-run instead of applying; no automated PITR/export backup |                                                                   | CLI flags in migration scripts & enable Firestore PITR       |        |
+
+
+B. PRODUCTION STATE MISMATCH ("BOTH-STATE" TABLE FROM B.2)
+--------------------------------------------------------------------------------
+Assumed state: New backend + new frontends are live on `main`, but
+`firestore.rules`, `firestore.indexes.json`, and both migrations are NOT deployed.
+
+Feature                 | Works / Breaks | Why                                                                 | Fix order
+------------------------|----------------|---------------------------------------------------------------------|-------------------------------------
+OTP display (new)       | Works          | New backend writes `bookings/{id}/secrets/otp` & returns `startOtp` | 1. Run `migrate-booking-otp-secrets`
+                        |                | in `/api/bookings/{id}` for customer; old rules allow `secrets/otp` | 2. Deploy `firestore.rules`
+OTP display (old)       | Partial        | REST `/api/bookings/{id}` falls back to `doc.getStartOtp()`, but    | 1. Run `migrate-booking-otp-secrets`
+                        |                | client `onSnapshot` on `secrets/otp` returns empty until migrated   | 2. Deploy `firestore.rules`
+OTP security (isolation)| BREAKS         | Old `firestore.rules` allowed providers to read `startOtp` on       | 1. Run `migrate-booking-otp-secrets`
+                        |                | legacy `bookings/{id}` docs directly via Firebase Client SDK        | 2. Deploy `firestore.rules`
+OTP verification        | Works          | `BookingService.resolveStartOtp()` checks `secrets/otp` first and   | Safe now; migrate old bookings
+                        |                | falls back to legacy `doc.getStartOtp()`                            | before deploying strict rules
+Provider presence       | Works          | `PUT /api/provider/presence` writes via Admin SDK (bypasses rules)  | N/A (optimize 25s interval later)
+Nearby search (REST)    | Works          | `GET /api/providers/nearby` uses Admin SDK & strips `email`/`phone` | N/A
+Live provider sync      | Works NOW /    | Works under old rules, BUT WILL BREAK IMMEDIATELY when new          | 1. Run `migrate-provider-private-fields`
+(`useLiveSync` snapshot)| BREAKS on rules| `firestore.rules` deploy if any `providers/{id}` still has PII      | 2. Deploy `firestore.rules`
+Notifications           | Works          | `notifications` index `(userId, createdAt DESC)` already exists;    | Ensure `firestore.indexes.json`
+                        |                | `onSnapshot` filters `where('userId', '==', uid)`                   | stays deployed
+Live booking snapshots  | Works          | `customerId == uid` / `providerId == uid` constraints match rules   | Safe
+Dispatch sweeper        | BREAKS (logs)  | `DispatchService` queries `dispatch_offers (status, expiresAt)`     | Deploy `firestore.indexes.json` or
+                        |                | every 5s, throwing `FAILED_PRECONDITION` until index is deployed    | disable `DispatchService` via flag
+
+
+C. DETAILS BY AUDIT AREA
+--------------------------------------------------------------------------------
+1. Secrets & Repo Exposure (Area A):
+   - Git history check (`git log --all --diff-filter=A` & `git ls-files`):
+     - `localgo-824dd-firebase-adminsdk-fbsvc-274cd5adb8.json` is NOT in git
+       history; it is untracked in `backend/src/main/resources/` and ignored by
+       `.gitignore:8` (`*firebase-adminsdk*.json`).
+     - Tracked config files: `backend/src/main/resources/application.properties`,
+       `backend/src/main/resources/application-dev.properties` (sets
+       `DEV_OTP_LOGGING:true`), `backend/src/test/resources/application.properties`,
+       and `customer-app/`, `provider-app/`, `admin-app/.env.example`.
+     - `src/firebase.js` in all 3 apps and `customer-app/.env.example` contain
+       public Firebase Web App config (`VITE_FIREBASE_API_KEY`, etc.), which are
+       client identifiers, not server secrets.
+   - Runtime loading (`FirebaseConfig.java:48-129`):
+     Checks in order: `FIREBASE_CREDENTIALS_JSON` -> `FIREBASE_SERVICE_ACCOUNT_JSON`
+     -> `FIREBASE_CREDENTIALS_PATH` -> `APP_FIREBASE_CREDENTIAL_PATH` ->
+     `GOOGLE_APPLICATION_CREDENTIALS` -> `app.firebase.credential-path` ->
+     `/etc/secrets/*.json` (Render) -> classpath fallback.
+     - On Render (built from GitHub), production does NOT have the untracked
+       JSON file and depends on `FIREBASE_CREDENTIALS_JSON` or `/etc/secrets/`.
+     - Locally, deleting `backend/src/main/resources/localgo-824dd-firebase-adminsdk-*.json`
+       breaks `mvn test` (`FirebaseTest`, `LocalGoApplicationTests`,
+       `SystemVerificationTest`) and `mvn spring-boot:run` unless
+       `FIREBASE_CREDENTIALS_PATH` or `FIREBASE_CREDENTIALS_JSON` is set.
+   - Key rotation steps:
+     1. In Google Cloud Console -> IAM & Admin -> Service Accounts -> create a
+        new JSON key for the Firebase Admin SDK service account, then delete/disable
+        the old key ID (`274cd5adb8`).
+     2. Update `FIREBASE_CREDENTIALS_JSON` (or Secret File under `/etc/secrets/`)
+        on Render and redeploy backend.
+     3. Delete `backend/src/main/resources/localgo-824dd-firebase-adminsdk-*.json`
+        from disk and move any local dev key outside the repo.
+     4. If the old key was ever shared outside this machine, verify GitHub
+        Actions secrets (none currently needed by `ci.yml`).
+
+2. Tests & CI Touching Production (Area C):
+   - `FirebaseTest.java:23-38`, `LocalGoApplicationTests.java:18`, and
+     `SystemVerificationTest.java:36-45` load the real `localgo-824dd`
+     service-account JSON when present on disk.
+   - `SystemVerificationTest` runs `@SpringBootTest` (triggering `DataSeeder`
+     and all `@Scheduled` jobs) and writes/updates/deletes real docs in
+     `providers`, `bookings`, `bookings/{id}/secrets`, `favorites`, `users`,
+     and `notifications` on live `localgo-824dd`.
+   - GitHub Actions (`.github/workflows/ci.yml`) has no Firebase secret; those
+     tests skip via `@EnabledIf("isFirebaseConfigured")` in CI.
+
+3. Background Jobs & Seeding (Area D):
+   - `BookingService.expireStaleRequestedBookings()`: `@Scheduled(fixedDelay = 60_000L)`.
+     Queries `bookings` where `status == REQUESTED`, sets `EXPIRED` after 10 min,
+     notifies customer.
+   - `DispatchService.sweepExpiredOffers()`: `@Scheduled(fixedDelayString = "5000")`.
+     Acquires lease in `system_locks`, queries `dispatch_offers (status, expiresAt)`
+     and `bookings (status == DISPATCHING)`. Throws `FAILED_PRECONDITION` every
+     5s if index is missing.
+   - `StuckBookingMonitorService.scanForStuckBookings()`: `@Scheduled(cron = "0 */5 * * * *")`.
+     Read-only log warning for `DISPATCHING` bookings > 5 min.
+   - `ProviderStatsService.cleanupOldStats()`: `@Scheduled(cron = "0 0 * * * *")`.
+     Reads all `provider_stats` docs and prunes old timestamps.
+   - `DataSeeder` (`CommandLineRunner`): runs on startup; seeds 10 services, 22
+     `VERIFIED` demo providers, and 1 admin account (password read from
+     `DEMO_PROVIDER_PASSWORD` env var; skipped if unset).
+
+4. Endpoint Authorization & Money/Abuse Checks (Area E):
+   - `/api/bookings` (`POST`): Authenticated (any role) -> `BookingService.createBooking` (server-side price in paise).
+   - `/api/bookings/my` (`GET`): Authenticated -> scoped to `authentication.getName()`.
+   - `/api/bookings/{id}` (`GET`): Authenticated -> checks `customerId` or `providerId`.
+   - `/api/bookings/{id}/cancel` (`PUT`): Authenticated -> checks `customerId`, `providerId`, or `ADMIN` (403 otherwise); blocks `COMPLETED`/`CANCELLED`/`REJECTED`/`EXPIRED`.
+   - `/api/bookings/{id}/payment` (`PUT`): Authenticated -> checks `customerId` == caller, `COMPLETED` status, not already `PAID`, `CASH` or `UPI` with `utr.length() >= 6`.
+   - `/api/provider/**`: `@PreAuthorize("hasRole('PROVIDER')")` + `SecurityConfig` `hasRole("PROVIDER")`; `ProviderJobDetailPage` / `BookingService` checks `providerId.equals(doc.getProviderId())`.
+   - `/api/admin/**`: `@PreAuthorize("hasRole('ADMIN')")` + `SecurityConfig` `hasRole("ADMIN")`.
+   - `/api/reviews` (`POST`): Authenticated -> checks `customerId`, `COMPLETED`, deterministic `reviews/{bookingId}` prevents duplicate review; does NOT check `paymentStatus == PAID`.
+   - `/api/favorites/**`: Authenticated -> scoped to `authentication.getName()`.
+
+5. Infrastructure & Firestore Quota Estimate (Area G):
+   - Presence heartbeat (`useProviderPresence.js:75`): 25s interval -> ~1,152
+     requests/day per 8h-online provider (~2,304 Firestore ops/day/provider).
+   - `useLiveSync` (`providers` collection) + `bookings` + `notifications`:
+     2-4 active `onSnapshot` listeners per logged-in session.
+   - Estimated monthly Firestore usage (30 days):
+     - 50 DAU (~10 online providers): ~1.5M reads, ~0.7M writes/month (approaches/exceeds Spark 50k reads/day & 20k writes/day on peak days).
+     - 500 DAU (~80 online providers): ~12M+ reads, ~5.5M+ writes/month (requires Blaze plan).
+     - 5,000 DAU (~500 online providers): ~100M+ reads, ~35M+ writes/month (requires Blaze plan + presence/listener optimization).
+   - Startup validation: `FirebaseConfig` fails fast if no Firebase credentials
+     are found; `EmailService`, `DataSeeder`, and `CorsConfig` fall back to
+     defaults (`DEV_OTP_LOGGING=false`, `CORS` allows `*.vercel.app`).
+   - Health endpoint: No Spring Boot Actuator (`/actuator/health`) configured.
+
+6. Frontend Checks (Area H):
+   - ESLint `no-undef` across `customer-app/src`, `provider-app/src`,
+     `admin-app/src`: 0 real undefined-variable bugs found (only 2 standard
+     browser globals `Event` and `AbortController` flagged against minimal
+     config).
+   - Unknown `BookingStatus` handling: `Badge.jsx:50` safely falls back to
+     neutral badge (`key.replace(/_/g, ' ')`); `Stepper.jsx:65` clamps index
+     via `Math.max(0, findIndex(...))` without crashing.
+   - `npm audit --omit=dev` (2026-12-09):
+     - `customer-app`: 14 vulnerabilities (7 moderate, 7 high)
+     - `provider-app`: 14 vulnerabilities (7 moderate, 7 high)
+     - `admin-app`: 14 vulnerabilities (7 moderate, 7 high)
+     - Top packages: `@grpc/grpc-js`, `undici` (via `firebase`), `react-router`
+       (via `react-router-dom`), `websocket-driver`.
+
+7. Migration Scripts Emulator Dry-Run (Area I):
+   - Both `scripts/migrate-booking-otp-secrets.mjs` and
+     `scripts/migrate-provider-private-fields.mjs` use `--apply` (NOT `--execute`),
+     batch size `400`, and `merge: true` for idempotency.
+   - Dry-run executed against local Firestore Emulator (seeded with 2 bookings
+     and 2 providers) on 2026-12-09 exited with code 0:
+     - `migrate-booking-otp-secrets.mjs`: Scanned `2`, Already clean `0`,
+       Secrets to write `1`, Inline OTPs to delete `2` (cleans explicit
+       `startOtp: null` key on new bookings too).
+     - `migrate-provider-private-fields.mjs`: Scanned `2`, Already clean `1`,
+       `provider_private` to write `1`, Public docs to null `1`.
+
+
+D. PRIORITIZED ACTION CHECKLISTS
+--------------------------------------------------------------------------------
+DO BEFORE ANY DEPLOY:
+[ ] Rotate & delete `backend/src/main/resources/localgo-824dd-firebase-adminsdk-*.json`
+[ ] Confirm `FIREBASE_CREDENTIALS_JSON` (or `/etc/secrets/`) is set on Render
+[ ] Export Firestore backup (`gcloud firestore export`) before running migrations
+[ ] Run `node scripts/migrate-booking-otp-secrets.mjs` (dry-run then `--apply`)
+[ ] Run `node scripts/migrate-provider-private-fields.mjs` (dry-run then `--apply`)
+[ ] Add missing `(role, __name__)` and `(status, __name__)` indexes if needed, then
+    run `firebase deploy --only firestore:rules,firestore:indexes`
+
+DO BEFORE REAL USERS:
+[ ] Disable `DispatchService` / `StuckBookingMonitorService` / `ProviderStatsService`
+    schedulers behind feature flags or deploy their indexes cleanly
+[ ] Add `isDemo` flag / `app.seed.enabled=false` so real users cannot book demo pros
+[ ] Wrap `BookingService.updateBookingStatus`, `submitPaymentSelection`, and
+    `confirmCashReceived` in Firestore transactions
+[ ] Add `@DecimalMax` on `extraCharges`, stricter UTR validation, and IST timezone
+    checks on `BookingRequest`
+[ ] Stop storing plaintext password in `sessionStorage` during `/signup` OTP flow
+[ ] Sanitize `avatarUrl` in `ProviderMap.jsx` `L.divIcon` and narrow `CorsConfig`
+    to exact Vercel production domains
+[ ] Complete logged-in E2E QA across all 3 apps and archive screenshots
+
+DO BEFORE SCALING:
+[ ] Increase provider presence heartbeat from 25s to 60s-90s and debounce DB writes
+[ ] Scope `customer-app/src/hooks/useLiveSync.js` away from whole `providers` collection
+[ ] Replace in-memory Bucket4j `ConcurrentHashMap` with Redis/TTL eviction and
+    verify Render `X-Forwarded-For` proxy IP trust
+[ ] Add Spring Boot Actuator `/actuator/health`, structured alerts, and Firestore PITR
+[ ] Integrate real payment gateway (`PaymentGateway.java`) and Firebase Storage KYC
+
+
+E. CORRECTED DEPLOY ORDER, ROLLBACK & GO/NO-GO CHECKLIST
+--------------------------------------------------------------------------------
+1. Backup Production Firestore:
+   - Command: `gcloud firestore export gs://<BACKUP_BUCKET>/pre-migration-$(date +%Y%m%d)`
+   - Rollback: `gcloud firestore import gs://<BACKUP_BUCKET>/pre-migration-...`
+   - Also enable Firestore Point-in-Time Recovery (PITR) in GCP Console.
+2. Maintenance Notice:
+   - Temporarily pause user traffic or display maintenance notice during 5-min
+     migration window.
+3. Run Migrations (while old/new backend handles both formats):
+   - `cd scripts && npm install`
+   - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-otp-secrets.mjs` (verify dry-run)
+   - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-otp-secrets.mjs --apply`
+   - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-provider-private-fields.mjs` (verify dry-run)
+   - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-provider-private-fields.mjs --apply`
+   - Rollback: `provider_private` preserves original `email`/`phone`; restore if needed.
+4. Deploy Firestore Rules & Indexes:
+   - `firebase deploy --only firestore:rules,firestore:indexes`
+   - Rollback: `git checkout <prev-commit> -- firestore.rules && firebase deploy --only firestore:rules`
+5. Verify Backend (Render) & Frontends (Vercel) on `main`:
+   - Confirm Render build from `main` is healthy (`GET /api/services` -> 200).
+   - Confirm Vercel projects (`customer-app`, `provider-app`, `admin-app`) point
+     to `main` with correct Root Directory and `VITE_API_BASE_URL`.
+   - Rollback: Redeploy/promote previous healthy Render & Vercel deployments.
+6. Smoke Test:
+   - Run full customer -> provider -> admin booking + OTP + Cash/UPI + review flow.
+
+Go / No-Go Checklist:
+[ ] GCP service-account key rotated & removed from local `backend/src/main/resources/`
+[ ] Firestore backup exported & PITR enabled
+[ ] Both migration scripts `--apply` completed with 0 errors
+[ ] `firestore:rules` and `firestore:indexes` deployed and active
+[ ] `mvn -B test` (32/32), `firestore-rules-tests` (43/43), and all 3 Vite builds green
+[ ] Logged-in E2E smoke test passed on production URLs
+
+
+F. UNVERIFIED ITEMS & EXACT MANUAL CHECKS
+--------------------------------------------------------------------------------
+1. Live Render deployment & env vars: Unverified from local repo.
+   - Manual check: Open Render Dashboard -> `localgo-services` -> Environment &
+     Events tabs -> confirm latest `main` commit deployed, `FIREBASE_CREDENTIALS_JSON`
+     / `/etc/secrets/` is set, `DEV_OTP_LOGGING` is `false`, and `CORS_ALLOWED_ORIGINS`
+     is configured.
+2. Live Vercel deployments & preview URLs: Unverified from local repo.
+   - Manual check: Open Vercel Dashboard for each of the 3 projects -> Settings ->
+     General (verify Root Directory = `customer-app`, `provider-app`, `admin-app`)
+     -> Deployments (verify Production Branch = `main` and latest commit).
+3. Live Firestore `providers/` and `bookings/` document state: Unverified (read-only).
+   - Manual check: Run both migration scripts in DRY-RUN mode (without `--apply`)
+     against production credentials to see exact counts of legacy docs.
+4. Live Firestore PITR & Backup status: Unverified from local repo.
+   - Manual check: GCP Console -> Firestore -> Backups / Point-in-time recovery.
+5. Logged-in browser E2E UX across inner pages: Unverified in live browser.
+   - Manual check: Sign in to all 3 deployed apps and walk through booking, Start
+     OTP, UPI/Cash payment, review, and admin verification flows.
+================================================================================
