@@ -41,17 +41,26 @@ public class FirebaseAuthenticationFilter extends OncePerRequestFilter {
                 FirebaseToken decodedToken = firebaseAuth.verifyIdToken(token);
                 String uid = decodedToken.getUid();
 
-                // Fetch user role from Firestore users collection (fail closed on lookup error)
-                String role = "CUSTOMER";
+                // Fetch user role from Firestore users collection (fail closed if user doc does not exist)
                 DocumentSnapshot userDoc = firestore.collection("users").document(uid).get().get();
-                if (userDoc.exists() && userDoc.contains("role")) {
-                    role = userDoc.getString("role");
+                if (!userDoc.exists()) {
+                    log.warn("Authenticated Firebase UID {} has no users/{{uid}} profile; denying protected endpoint access", uid);
+                    request.setAttribute("firebaseVerifiedUid", uid);
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
+
+                String role = userDoc.getString("role");
+                if (role == null || role.isBlank()) {
+                    log.warn("User {} has no role assigned; denying protected endpoint access", uid);
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
                 }
 
                 List<SimpleGrantedAuthority> authorities = new ArrayList<>();
-                if (role != null) {
-                    authorities.add(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()));
-                }
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + role.trim().toUpperCase()));
 
                 // Principal is the Firebase UID
                 UsernamePasswordAuthenticationToken authentication =

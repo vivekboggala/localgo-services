@@ -5,7 +5,9 @@ import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.Query;
 import com.localgo.dto.request.ReviewRequest;
 import com.localgo.dto.response.ReviewResponse;
+import com.localgo.enums.PaymentStatus;
 import com.localgo.exception.BadRequestException;
+import com.localgo.exception.ConflictException;
 import com.localgo.exception.ResourceNotFoundException;
 import com.localgo.exception.UnauthorizedException;
 import com.localgo.model.BookingDoc;
@@ -33,56 +35,78 @@ public class ReviewService {
 
     public ReviewResponse createReview(ReviewRequest request, String customerId) {
         try {
-            // 1. Validate booking exists and is COMPLETED
-            var bookingSnap = firestore.collection("bookings").document(request.getBookingId()).get().get();
-            if (!bookingSnap.exists()) {
-                throw new ResourceNotFoundException("Booking not found: " + request.getBookingId());
-            }
-            BookingDoc booking = bookingSnap.toObject(BookingDoc.class);
-            if (booking == null) {
-                throw new ResourceNotFoundException("Booking not found: " + request.getBookingId());
-            }
-
-            if (!customerId.equals(booking.getCustomerId())) {
-                throw new UnauthorizedException("You can only review your own bookings.");
-            }
-
-            if (!"COMPLETED".equalsIgnoreCase(booking.getStatus())) {
-                throw new BadRequestException("Reviews can only be submitted for COMPLETED bookings.");
-            }
-
-            // 2 & 3. Atomically validate one review per booking using deterministic document ID
+            var bookingRef = firestore.collection("bookings").document(request.getBookingId());
             var newDocRef = firestore.collection("reviews").document(request.getBookingId());
-            ReviewDoc review = ReviewDoc.builder()
-                    .id(request.getBookingId())
-                    .bookingId(request.getBookingId())
-                    .customerId(customerId)
-                    .customerName(booking.getCustomerName())
-                    .providerId(booking.getProviderId())
-                    .rating(request.getRating().doubleValue())
-                    .comment(request.getComment())
-                    .createdAt(new Date())
-                    .build();
 
-            Boolean created = firestore.runTransaction(tx -> {
-                var snap = tx.get(newDocRef).get();
-                if (snap.exists()) {
-                    return false;
+            Map<String, Object> txResult = firestore.runTransaction(tx -> {
+                var bookingSnap = tx.get(bookingRef).get();
+                if (!bookingSnap.exists()) {
+                    throw new ResourceNotFoundException("Booking not found: " + request.getBookingId());
                 }
+                BookingDoc booking = bookingSnap.toObject(BookingDoc.class);
+                if (booking == null) {
+                    throw new ResourceNotFoundException("Booking not found: " + request.getBookingId());
+                }
+
+                if (!customerId.equals(booking.getCustomerId())) {
+                    throw new UnauthorizedException("You can only review your own bookings.");
+                }
+
+                if (!"COMPLETED".equalsIgnoreCase(booking.getStatus())) {
+                    throw new ConflictException("Reviews can only be submitted for COMPLETED bookings.");
+                }
+
+                boolean paymentSubmittedOrConfirmed = PaymentStatus.PAID.name().equalsIgnoreCase(booking.getPaymentStatus())
+                        || booking.getPaymentSubmittedAt() != null
+                        || "CASH".equalsIgnoreCase(booking.getPaymentMethod())
+                        || "UPI".equalsIgnoreCase(booking.getPaymentMethod());
+                if (!paymentSubmittedOrConfirmed) {
+                    throw new BadRequestException("Payment must be submitted or confirmed before leaving a review.");
+                }
+
+                var existingReviewSnap = tx.get(newDocRef).get();
+                if (existingReviewSnap.exists()) {
+                    throw new ConflictException("A review has already been submitted for this booking.");
+                }
+
+                ReviewDoc review = ReviewDoc.builder()
+                        .id(request.getBookingId())
+                        .bookingId(request.getBookingId())
+                        .customerId(customerId)
+                        .customerName(booking.getCustomerName())
+                        .providerId(booking.getProviderId())
+                        .rating(request.getRating().doubleValue())
+                        .comment(request.getComment())
+                        .createdAt(new Date())
+                        .build();
                 tx.create(newDocRef, review);
-                return true;
+
+                return Map.of(
+                        "review", review,
+                        "providerId", booking.getProviderId() != null ? booking.getProviderId() : "",
+                        "providerName", booking.getProviderName() != null ? booking.getProviderName() : ""
+                );
             }).get();
 
-            if (!Boolean.TRUE.equals(created)) {
-                throw new BadRequestException("A review has already been submitted for this booking.");
+            ReviewDoc review = (ReviewDoc) txResult.get("review");
+            String providerId = (String) txResult.get("providerId");
+            String providerName = (String) txResult.get("providerName");
+
+            // Live rating recalculation on provider doc
+            if (providerId != null && !providerId.isBlank()) {
+                recalculateProviderRating(providerId);
             }
 
-            // 4. Live rating recalculation on provider doc
-            recalculateProviderRating(booking.getProviderId());
-
-            return mapToResponse(review, booking.getProviderName());
-        } catch (ResourceNotFoundException | BadRequestException | UnauthorizedException e) {
+            return mapToResponse(review, providerName);
+        } catch (ResourceNotFoundException | BadRequestException | UnauthorizedException | ConflictException e) {
             throw e;
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof ResourceNotFoundException rnf) throw rnf;
+            if (e.getCause() instanceof BadRequestException br) throw br;
+            if (e.getCause() instanceof UnauthorizedException ue) throw ue;
+            if (e.getCause() instanceof ConflictException ce) throw ce;
+            log.error("Failed to create review for booking {}: {}", request.getBookingId(), e.getMessage());
+            throw new RuntimeException("Error submitting review: " + e.getMessage());
         } catch (Exception e) {
             log.error("Failed to create review for booking {}: {}", request.getBookingId(), e.getMessage());
             throw new RuntimeException("Error submitting review: " + e.getMessage());

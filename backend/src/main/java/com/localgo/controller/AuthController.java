@@ -35,7 +35,7 @@ public class AuthController {
             HttpServletRequest httpRequest) {
         authRateLimiterService.checkLimit(httpRequest, request.getEmail(), LimitType.OTP_SEND);
         authService.sendOtp(request);
-        return ResponseEntity.ok(ApiResponse.success("Verification code sent to your email."));
+        return ResponseEntity.ok(ApiResponse.success("If the email is eligible, a verification code has been sent."));
     }
 
     @PostMapping("/resend-otp")
@@ -44,7 +44,7 @@ public class AuthController {
             HttpServletRequest httpRequest) {
         authRateLimiterService.checkLimit(httpRequest, request.getEmail(), LimitType.OTP_SEND);
         authService.sendOtp(request);
-        return ResponseEntity.ok(ApiResponse.success("A new verification code has been sent to your email."));
+        return ResponseEntity.ok(ApiResponse.success("If the email is eligible, a verification code has been sent."));
     }
 
     @PostMapping({"/verify-email", "/verify-otp"})
@@ -59,8 +59,9 @@ public class AuthController {
     @PostMapping("/register")
     public ResponseEntity<ApiResponse<AuthResponse>> registerCustomer(
             @Valid @RequestBody RegisterRequest request,
-            Authentication authentication) {
-        String uid = authentication != null ? authentication.getName() : null;
+            Authentication authentication,
+            HttpServletRequest httpRequest) {
+        String uid = resolveUid(authentication, httpRequest);
         AuthResponse response = authService.registerCustomerWithOtp(request, uid);
         return ResponseEntity.ok(ApiResponse.success("Registration successful", response));
     }
@@ -68,10 +69,19 @@ public class AuthController {
     @PostMapping("/register/provider")
     public ResponseEntity<ApiResponse<AuthResponse>> registerProvider(
             @Valid @RequestBody ProviderRegisterRequest request,
-            Authentication authentication) {
-        String uid = authentication != null ? authentication.getName() : null;
+            Authentication authentication,
+            HttpServletRequest httpRequest) {
+        String uid = resolveUid(authentication, httpRequest);
         AuthResponse response = authService.registerProviderWithOtp(request, uid);
         return ResponseEntity.ok(ApiResponse.success("Provider registration successful", response));
+    }
+
+    private String resolveUid(Authentication authentication, HttpServletRequest httpRequest) {
+        if (authentication != null && authentication.getName() != null) {
+            return authentication.getName();
+        }
+        Object attr = httpRequest != null ? httpRequest.getAttribute("firebaseVerifiedUid") : null;
+        return attr instanceof String s ? s : null;
     }
 
     @PostMapping("/forgot-password")

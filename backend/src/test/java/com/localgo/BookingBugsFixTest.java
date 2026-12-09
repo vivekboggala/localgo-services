@@ -8,6 +8,7 @@ import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.Query;
 import com.google.cloud.firestore.QueryDocumentSnapshot;
 import com.google.cloud.firestore.QuerySnapshot;
+import com.google.cloud.firestore.Transaction;
 import com.google.cloud.firestore.WriteResult;
 import com.localgo.dto.request.StatusUpdateRequest;
 import com.localgo.dto.response.BookingResponse;
@@ -117,12 +118,16 @@ class BookingBugsFixTest {
                 .amount(25000L)
                 .build();
 
+        Transaction tx = mock(Transaction.class);
+        when(firestore.runTransaction(any())).thenAnswer(inv -> {
+            Transaction.Function<?> fn = inv.getArgument(0);
+            return ApiFutures.immediateFuture(fn.updateCallback(tx));
+        });
         when(firestore.collection("bookings")).thenReturn(bookingsCollection);
         when(bookingsCollection.document("b-upi")).thenReturn(bookingDocRef);
-        when(bookingDocRef.get()).thenReturn(ApiFutures.immediateFuture(bookingSnap));
+        when(tx.get(bookingDocRef)).thenReturn(ApiFutures.immediateFuture(bookingSnap));
         when(bookingSnap.exists()).thenReturn(true);
         when(bookingSnap.toObject(BookingDoc.class)).thenReturn(upiBooking);
-        when(bookingDocRef.set(any(BookingDoc.class))).thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)));
         when(firestore.collection("providers")).thenReturn(providersCollection);
 
         StatusUpdateRequest completeReq = new StatusUpdateRequest();

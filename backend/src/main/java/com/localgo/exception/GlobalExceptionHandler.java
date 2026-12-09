@@ -38,8 +38,8 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(ex.getMessage()));
     }
 
-    @ExceptionHandler(BookingConflictException.class)
-    public ResponseEntity<ApiResponse<Void>> handleBookingConflict(BookingConflictException ex) {
+    @ExceptionHandler({BookingConflictException.class, ConflictException.class})
+    public ResponseEntity<ApiResponse<Void>> handleBookingConflict(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(ex.getMessage()));
     }
 

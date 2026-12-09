@@ -13,12 +13,15 @@ import com.localgo.enums.NotificationType;
 import com.localgo.enums.PaymentStatus;
 import com.localgo.exception.BadRequestException;
 import com.localgo.exception.BookingConflictException;
+import com.localgo.exception.ConflictException;
 import com.localgo.exception.ForbiddenException;
+import com.localgo.exception.RateLimitExceededException;
 import com.localgo.exception.ResourceNotFoundException;
 import com.localgo.exception.UnauthorizedException;
 import com.localgo.model.BookingDoc;
 import com.localgo.model.ProviderDoc;
 import com.localgo.model.ProviderServiceItem;
+import com.localgo.util.GeoUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,28 +31,89 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Pattern;
 
 @Service
 @Slf4j
 public class BookingService {
 
     public static final long REQUEST_EXPIRY_MS = 10 * 60_000L;
+    public static final ZoneId IST_ZONE = ZoneId.of("Asia/Kolkata");
+
+    private static final Map<BookingStatus, Map<BookingStatus, Set<String>>> ALLOWED_TRANSITIONS = Map.of(
+            BookingStatus.REQUESTED, Map.of(
+                    BookingStatus.ACCEPTED, Set.of("PROVIDER"),
+                    BookingStatus.REJECTED, Set.of("PROVIDER"),
+                    BookingStatus.CANCELLED, Set.of("CUSTOMER", "PROVIDER", "ADMIN"),
+                    BookingStatus.EXPIRED, Set.of("SYSTEM")
+            ),
+            BookingStatus.ACCEPTED, Map.of(
+                    BookingStatus.ON_THE_WAY, Set.of("PROVIDER"),
+                    BookingStatus.CANCELLED, Set.of("CUSTOMER", "PROVIDER", "ADMIN")
+            ),
+            BookingStatus.ON_THE_WAY, Map.of(
+                    BookingStatus.ARRIVED, Set.of("PROVIDER"),
+                    BookingStatus.IN_PROGRESS, Set.of("PROVIDER"),
+                    BookingStatus.CANCELLED, Set.of("CUSTOMER", "PROVIDER", "ADMIN")
+            ),
+            BookingStatus.ARRIVED, Map.of(
+                    BookingStatus.IN_PROGRESS, Set.of("PROVIDER"),
+                    BookingStatus.CANCELLED, Set.of("CUSTOMER", "PROVIDER", "ADMIN")
+            ),
+            BookingStatus.IN_PROGRESS, Map.of(
+                    BookingStatus.COMPLETED, Set.of("PROVIDER")
+            )
+    );
 
     private final Firestore firestore;
     private final NotificationService notificationService;
     private final SecureRandom secureRandom = new SecureRandom();
+    private Clock clock = Clock.systemUTC();
 
     @Value("${app.demo.visible:false}")
     private boolean demoVisible;
 
+    @Value("${app.booking.max-extra-paise:5000000}")
+    private long maxExtraPaise = 5_000_000L;
+
+    @Value("${app.booking.max-concurrent-requested:3}")
+    private int maxConcurrentRequested = 3;
+
+    @Value("${app.booking.max-cancellations-24h:5}")
+    private int maxCancellations24h = 5;
+
+    @Value("${app.payment.utr-regex:^[A-Za-z0-9]{12}$}")
+    private String utrRegex = "^[A-Za-z0-9]{12}$";
+
     public void setDemoVisible(boolean demoVisible) {
         this.demoVisible = demoVisible;
+    }
+
+    public void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public void setMaxExtraPaise(long maxExtraPaise) {
+        this.maxExtraPaise = maxExtraPaise;
+    }
+
+    public void setMaxConcurrentRequested(int maxConcurrentRequested) {
+        this.maxConcurrentRequested = maxConcurrentRequested;
+    }
+
+    public void setMaxCancellations24h(int maxCancellations24h) {
+        this.maxCancellations24h = maxCancellations24h;
+    }
+
+    public void setUtrRegex(String utrRegex) {
+        this.utrRegex = utrRegex;
     }
 
     public BookingService(Firestore firestore) {
@@ -71,6 +135,19 @@ public class BookingService {
      * 4. Otherwise atomically write new booking with amount in integer paise.
      */
     public BookingResponse createBooking(BookingRequest request, String customerId) {
+        if (Objects.equals(customerId, request.getProviderId())) {
+            throw new BadRequestException("You cannot book your own service.");
+        }
+
+        // Validate scheduledDate and scheduledTime against Asia/Kolkata (IST)
+        LocalDateTime nowIst = LocalDateTime.now(clock.withZone(IST_ZONE));
+        LocalDateTime reqStartIst = LocalDateTime.of(request.getScheduledDate(), request.getScheduledTime());
+        if (reqStartIst.isBefore(nowIst)) {
+            throw new BadRequestException("Scheduled date and time must be in the future (IST).");
+        }
+
+        enforceCustomerAbuseLimits(customerId);
+
         try {
             BookingResponse created = firestore.runTransaction(transaction -> {
                 String requestedDateStr = request.getScheduledDate().toString();
@@ -140,27 +217,51 @@ public class BookingService {
                     throw new ResourceNotFoundException("Provider not found: " + request.getProviderId());
                 }
                 providerName = providerDoc.getString("name");
-                providerPhone = providerDoc.getString("phone");
-                if (providerPhone == null || providerPhone.isBlank()) {
-                    try {
-                        var privateDoc = transaction.get(firestore.collection("provider_private").document(request.getProviderId())).get();
-                        if (privateDoc.exists() && privateDoc.getString("phone") != null) {
+
+                // Always read provider phone from provider_private/{id} first (never rely on public providers/{id})
+                try {
+                    var privateCol = firestore.collection("provider_private");
+                    if (privateCol != null) {
+                        var privateDoc = transaction.get(privateCol.document(request.getProviderId())).get();
+                        if (privateDoc != null && privateDoc.exists() && privateDoc.getString("phone") != null) {
                             providerPhone = privateDoc.getString("phone");
-                        } else {
-                            var provUserDoc = transaction.get(firestore.collection("users").document(request.getProviderId())).get();
-                            if (provUserDoc.exists() && provUserDoc.getString("phone") != null) {
+                        }
+                    }
+                    if (providerPhone == null || providerPhone.isBlank()) {
+                        var usersCol = firestore.collection("users");
+                        if (usersCol != null) {
+                            var provUserDoc = transaction.get(usersCol.document(request.getProviderId())).get();
+                            if (provUserDoc != null && provUserDoc.exists() && provUserDoc.getString("phone") != null) {
                                 providerPhone = provUserDoc.getString("phone");
                             }
                         }
-                    } catch (Exception ignored) {}
-                }
+                    }
+                } catch (Exception ignored) {}
 
                 ProviderDoc p = providerDoc.toObject(ProviderDoc.class);
-                if (p == null || (p.getVerificationStatus() != null && !"VERIFIED".equalsIgnoreCase(p.getVerificationStatus()))) {
+                if (p == null || !"VERIFIED".equalsIgnoreCase(p.getVerificationStatus())) {
                     throw new BadRequestException("Selected provider is not verified for bookings yet.");
                 }
                 if (!demoVisible && Boolean.TRUE.equals(p.getIsDemo())) {
                     throw new ResourceNotFoundException("Provider not found: " + request.getProviderId());
+                }
+                if (Boolean.TRUE.equals(p.getManualOffline())
+                        || !Boolean.TRUE.equals(p.getAvailable())
+                        || p.getLastSeenAt() == null
+                        || (clock.millis() - p.getLastSeenAt()) > ProviderService.PRESENCE_TIMEOUT_MS) {
+                    throw new BadRequestException("Selected provider is currently offline.");
+                }
+                if (p.getLatitude() != null && p.getLongitude() != null
+                        && request.getLatitude() != null && request.getLongitude() != null) {
+                    double distKm = GeoUtils.haversineDistanceKm(
+                            request.getLatitude(), request.getLongitude(),
+                            p.getLatitude(), p.getLongitude());
+                    double maxRadius = p.getServiceRadiusKm() != null ? p.getServiceRadiusKm() : 10.0;
+                    if (distKm > maxRadius) {
+                        throw new BadRequestException(
+                                String.format("Selected location is %.1f km away, outside provider's %.1f km service radius.",
+                                        distKm, maxRadius));
+                    }
                 }
                 ProviderServiceItem matchedService = null;
                 if (p != null && p.getServices() != null) {
@@ -212,7 +313,7 @@ public class BookingService {
                         .paymentStatus(PaymentStatus.PENDING.name())
                         .startOtp(null)
                         .completionOtp(null)
-                        .createdAt(new Date())
+                        .createdAt(Date.from(clock.instant()))
                         .build();
 
                 transaction.set(newDocRef, newBooking);
@@ -220,7 +321,7 @@ public class BookingService {
                 transaction.set(secretRef, Map.of(
                         "customerId", customerId,
                         "startOtp", startOtp,
-                        "createdAt", new Date()
+                        "createdAt", Date.from(clock.instant())
                 ));
                 return mapToResponse(newBooking, customerEmail, true, startOtp);
             }).get();
@@ -319,35 +420,36 @@ public class BookingService {
 
     public BookingResponse cancelBooking(String bookingId, String cancelledBy, String reason, boolean callerIsAdmin) {
         try {
-            var docRef = firestore.collection("bookings").document(bookingId);
-            var snap = docRef.get().get();
-            if (!snap.exists()) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            BookingDoc doc = snap.toObject(BookingDoc.class);
-            if (doc == null) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            doc.setId(bookingId);
+            BookingDoc doc = firestore.runTransaction(transaction -> {
+                var docRef = firestore.collection("bookings").document(bookingId);
+                var snap = transaction.get(docRef).get();
+                if (!snap.exists()) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                BookingDoc existing = snap.toObject(BookingDoc.class);
+                if (existing == null) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                existing.setId(bookingId);
 
-            boolean isParticipant = cancelledBy != null
-                    && (cancelledBy.equals(doc.getCustomerId()) || cancelledBy.equals(doc.getProviderId()));
-            if (!isParticipant && !callerIsAdmin && !isAdminUser(cancelledBy)) {
-                throw new ForbiddenException("You are not authorized to cancel this booking.");
-            }
+                boolean isCustomer = Objects.equals(cancelledBy, existing.getCustomerId());
+                boolean isProvider = Objects.equals(cancelledBy, existing.getProviderId());
+                boolean isAdmin = callerIsAdmin || (!isCustomer && !isProvider && isAdminUserInTx(transaction, cancelledBy));
+                if (!isCustomer && !isProvider && !isAdmin) {
+                    throw new ForbiddenException("You are not authorized to cancel this booking.");
+                }
 
-            BookingStatus currentStatus = BookingStatus.valueOf(doc.getStatus());
-            if (currentStatus == BookingStatus.COMPLETED
-                    || currentStatus == BookingStatus.CANCELLED
-                    || currentStatus == BookingStatus.REJECTED
-                    || currentStatus == BookingStatus.EXPIRED) {
-                throw new BadRequestException("Cannot cancel a booking with status: " + currentStatus);
-            }
+                String actorRole = isAdmin ? "ADMIN" : (isCustomer ? "CUSTOMER" : "PROVIDER");
+                BookingStatus currentStatus = BookingStatus.valueOf(existing.getStatus());
+                validateAllowedTransition(currentStatus, BookingStatus.CANCELLED, actorRole);
 
-            doc.setStatus(BookingStatus.CANCELLED.name());
-            doc.setCancelledBy(cancelledBy);
-            doc.setCancellationReason(reason);
-            docRef.set(doc).get();
+                existing.setStatus(BookingStatus.CANCELLED.name());
+                existing.setCancelledBy(cancelledBy);
+                existing.setCancellationReason(reason);
+                existing.setCancelledAt(Date.from(clock.instant()));
+                transaction.set(docRef, existing);
+                return existing;
+            }).get();
 
             String serviceLabel = doc.getServiceName() != null ? doc.getServiceName() : "service";
             String cancelNote = (reason != null && !reason.isBlank()) ? " Reason: " + reason : "";
@@ -373,8 +475,12 @@ public class BookingService {
             }
 
             return mapToResponse(doc, null);
-        } catch (ResourceNotFoundException | BadRequestException | ForbiddenException e) {
+        } catch (ResourceNotFoundException | BadRequestException | ForbiddenException | ConflictException e) {
             throw e;
+        } catch (ExecutionException e) {
+            unwrapDomainException(e);
+            log.error("Failed to cancel booking {}: {}", bookingId, e.getMessage());
+            throw new RuntimeException("Error cancelling booking: " + e.getMessage());
         } catch (Exception e) {
             log.error("Failed to cancel booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Error cancelling booking: " + e.getMessage());
@@ -383,81 +489,100 @@ public class BookingService {
 
     public BookingResponse updateBookingStatus(String bookingId, StatusUpdateRequest request, String providerId) {
         try {
-            var docRef = firestore.collection("bookings").document(bookingId);
-            var snap = docRef.get().get();
-            if (!snap.exists()) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            BookingDoc doc = snap.toObject(BookingDoc.class);
-            if (doc == null) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            doc.setId(bookingId);
-
-            if (!providerId.equals(doc.getProviderId())) {
-                throw new UnauthorizedException("You are not authorized to update this booking.");
-            }
-
             BookingStatus targetStatus = request.getStatus();
-            BookingStatus currentStatus = BookingStatus.valueOf(doc.getStatus());
+            BookingDoc doc = firestore.runTransaction(transaction -> {
+                var docRef = firestore.collection("bookings").document(bookingId);
+                var snap = transaction.get(docRef).get();
+                if (!snap.exists()) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                BookingDoc existing = snap.toObject(BookingDoc.class);
+                if (existing == null) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                existing.setId(bookingId);
 
-            // Validate status transitions
-            validateStatusTransition(currentStatus, targetStatus);
+                if (!Objects.equals(providerId, existing.getProviderId())) {
+                    throw new UnauthorizedException("You are not authorized to update this booking.");
+                }
 
-            // Enforce Service Start OTP when transitioning to IN_PROGRESS after arrival
-            if (targetStatus == BookingStatus.IN_PROGRESS) {
-                String expectedOtp = resolveStartOtp(bookingId, doc);
-                if (expectedOtp != null && !expectedOtp.isBlank()) {
-                    if (request.getOtp() == null || !request.getOtp().trim().equals(expectedOtp.trim())) {
-                        throw new BadRequestException("Invalid Service Start OTP. Please ask the customer for the 4-digit Start OTP.");
+                BookingStatus currentStatus = BookingStatus.valueOf(existing.getStatus());
+                validateAllowedTransition(currentStatus, targetStatus, "PROVIDER");
+
+                // Enforce Service Start OTP when transitioning to IN_PROGRESS
+                if (targetStatus == BookingStatus.IN_PROGRESS) {
+                    String expectedOtp = resolveStartOtpInTx(transaction, docRef, existing);
+                    if (expectedOtp != null && !expectedOtp.isBlank()) {
+                        if (request.getOtp() == null || !request.getOtp().trim().equals(expectedOtp.trim())) {
+                            throw new BadRequestException("Invalid Service Start OTP. Please ask the customer for the 4-digit Start OTP.");
+                        }
                     }
                 }
-            }
 
-            Date now = new Date();
-            doc.setStatus(targetStatus.name());
-            if (targetStatus == BookingStatus.ACCEPTED) {
-                doc.setAcceptedAt(now);
-            } else if (targetStatus == BookingStatus.REJECTED) {
-                doc.setCancelledBy(providerId);
-                if (request.getCancellationReason() != null) {
-                    doc.setCancellationReason(request.getCancellationReason());
+                Date now = Date.from(clock.instant());
+                existing.setStatus(targetStatus.name());
+                if (targetStatus == BookingStatus.ACCEPTED) {
+                    existing.setAcceptedAt(now);
+                } else if (targetStatus == BookingStatus.REJECTED) {
+                    existing.setCancelledBy(providerId);
+                    if (request.getCancellationReason() != null) {
+                        existing.setCancellationReason(request.getCancellationReason());
+                    }
+                } else if (targetStatus == BookingStatus.ON_THE_WAY) {
+                    existing.setOnTheWayAt(now);
+                } else if (targetStatus == BookingStatus.ARRIVED) {
+                    existing.setArrivedAt(now);
+                } else if (targetStatus == BookingStatus.IN_PROGRESS) {
+                    existing.setInProgressAt(now);
+                } else if (targetStatus == BookingStatus.CANCELLED) {
+                    existing.setCancelledBy(providerId);
+                    existing.setCancellationReason(request.getCancellationReason());
+                    existing.setCancelledAt(now);
+                } else if (targetStatus == BookingStatus.COMPLETED) {
+                    existing.setCompletedAt(now);
+                    if (request.getExtraCharges() != null) {
+                        if (request.getExtraCharges().compareTo(BigDecimal.ZERO) < 0) {
+                            throw new BadRequestException("Extra charges cannot be negative.");
+                        }
+                        long extraPaise = request.getExtraCharges()
+                                .multiply(BigDecimal.valueOf(100))
+                                .setScale(0, RoundingMode.HALF_UP)
+                                .longValue();
+                        if (extraPaise > maxExtraPaise) {
+                            throw new BadRequestException("Extra charges exceed maximum allowed limit.");
+                        }
+                        if (extraPaise > 0) {
+                            existing.setExtraAmountPaise(extraPaise);
+                        }
+                    }
+                    if (request.getWorkSummary() != null && !request.getWorkSummary().isBlank()) {
+                        String trimmed = request.getWorkSummary().trim();
+                        if (trimmed.length() > 1000) {
+                            throw new BadRequestException("Work summary cannot exceed 1000 characters.");
+                        }
+                        existing.setWorkSummary(trimmed);
+                    }
+                    // Do not auto-mark UPI or CASH as PAID at completion; CASH requires explicit provider confirmation.
+                    if (existing.getPaymentStatus() == null || existing.getPaymentStatus().isBlank()) {
+                        existing.setPaymentStatus(PaymentStatus.PENDING.name());
+                    }
                 }
-            } else if (targetStatus == BookingStatus.ON_THE_WAY) {
-                doc.setOnTheWayAt(now);
-            } else if (targetStatus == BookingStatus.ARRIVED) {
-                doc.setArrivedAt(now);
-            } else if (targetStatus == BookingStatus.IN_PROGRESS) {
-                doc.setInProgressAt(now);
-            } else if (targetStatus == BookingStatus.CANCELLED) {
-                doc.setCancelledBy(providerId);
-                doc.setCancellationReason(request.getCancellationReason());
-            } else if (targetStatus == BookingStatus.COMPLETED) {
-                doc.setCompletedAt(now);
-                if (request.getExtraCharges() != null && request.getExtraCharges().compareTo(BigDecimal.ZERO) > 0) {
-                    long extraPaise = request.getExtraCharges()
-                            .multiply(BigDecimal.valueOf(100))
-                            .setScale(0, RoundingMode.HALF_UP)
-                            .longValue();
-                    doc.setExtraAmountPaise(extraPaise);
-                }
-                if (request.getWorkSummary() != null && !request.getWorkSummary().isBlank()) {
-                    doc.setWorkSummary(request.getWorkSummary().trim());
-                }
-                // Do not auto-mark UPI or CASH as PAID at completion; CASH requires explicit provider confirmation.
-                if (doc.getPaymentStatus() == null || doc.getPaymentStatus().isBlank()) {
-                    doc.setPaymentStatus(PaymentStatus.PENDING.name());
-                }
-            }
 
-            docRef.set(doc).get();
+                transaction.set(docRef, existing);
+                return existing;
+            }).get();
+
             if (targetStatus == BookingStatus.COMPLETED) {
                 syncProviderCompletedJobs(providerId);
             }
             sendStatusChangeNotification(doc, targetStatus);
             return mapToResponse(doc, null, false);
-        } catch (ResourceNotFoundException | UnauthorizedException | BadRequestException e) {
+        } catch (ResourceNotFoundException | UnauthorizedException | BadRequestException | ConflictException e) {
             throw e;
+        } catch (ExecutionException e) {
+            unwrapDomainException(e);
+            log.error("Failed to update status for booking {}: {}", bookingId, e.getMessage());
+            throw new RuntimeException("Error updating booking status: " + e.getMessage());
         } catch (Exception e) {
             log.error("Failed to update status for booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Error updating booking status: " + e.getMessage());
@@ -466,50 +591,74 @@ public class BookingService {
 
     public BookingResponse submitPaymentSelection(String bookingId, PaymentSelectionRequest request, String customerId) {
         try {
-            var docRef = firestore.collection("bookings").document(bookingId);
-            var snap = docRef.get().get();
-            if (!snap.exists()) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            BookingDoc doc = snap.toObject(BookingDoc.class);
-            if (doc == null) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            doc.setId(bookingId);
-
-            if (!Objects.equals(customerId, doc.getCustomerId())) {
-                throw new UnauthorizedException("You are not authorized to update payment for this booking.");
-            }
-            if (!BookingStatus.COMPLETED.name().equalsIgnoreCase(doc.getStatus())) {
-                throw new BadRequestException("Payment option can only be selected after the service is completed.");
-            }
-            if (PaymentStatus.PAID.name().equalsIgnoreCase(doc.getPaymentStatus())) {
-                throw new BadRequestException("This booking is already marked as PAID.");
-            }
-
             String method = request.getPaymentMethod() != null ? request.getPaymentMethod().trim().toUpperCase() : "";
             if (!"CASH".equals(method) && !"UPI".equals(method)) {
                 throw new BadRequestException("Payment method must be CASH or UPI.");
             }
 
-            String utr = request.getUtr() != null ? request.getUtr().trim() : null;
+            String rawUtr = request.getUtr() != null ? request.getUtr().trim().toUpperCase() : null;
             if ("UPI".equals(method)) {
-                if (utr == null || utr.length() < 6) {
-                    throw new BadRequestException("Please enter a valid UTR / transaction reference number (at least 6 characters).");
+                if (rawUtr == null || !Pattern.matches(utrRegex, rawUtr)) {
+                    throw new BadRequestException("Please enter a valid 12-character alphanumeric UTR reference number.");
                 }
-                doc.setPaymentUtr(utr);
-            } else {
-                doc.setPaymentUtr(null);
             }
 
-            doc.setPaymentMethod(method);
-            doc.setPaymentStatus(PaymentStatus.PENDING.name());
-            doc.setPaymentSubmittedAt(new Date());
-            docRef.set(doc).get();
+            BookingDoc doc = firestore.runTransaction(transaction -> {
+                var docRef = firestore.collection("bookings").document(bookingId);
+                var snap = transaction.get(docRef).get();
+                if (!snap.exists()) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                BookingDoc existing = snap.toObject(BookingDoc.class);
+                if (existing == null) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                existing.setId(bookingId);
+
+                if (!Objects.equals(customerId, existing.getCustomerId())) {
+                    throw new UnauthorizedException("You are not authorized to update payment for this booking.");
+                }
+                if (!BookingStatus.COMPLETED.name().equalsIgnoreCase(existing.getStatus())) {
+                    throw new ConflictException("Payment option can only be selected after the service is completed.");
+                }
+                if (PaymentStatus.PAID.name().equalsIgnoreCase(existing.getPaymentStatus())) {
+                    throw new ConflictException("This booking is already marked as PAID.");
+                }
+
+                if ("UPI".equals(method)) {
+                    // Stopgap UTR uniqueness marker until a real payment gateway (Razorpay/Cashfree) with webhook verification is integrated.
+                    var utrsCol = firestore.collection("payment_utrs");
+                    if (utrsCol != null) {
+                        var utrRef = utrsCol.document(rawUtr);
+                        var utrSnap = transaction.get(utrRef).get();
+                        if (utrSnap != null && utrSnap.exists()) {
+                            String existingBookingId = utrSnap.getString("bookingId");
+                            if (!Objects.equals(bookingId, existingBookingId)) {
+                                throw new ConflictException("This UTR reference number has already been used for another booking.");
+                            }
+                        }
+                        transaction.set(utrRef, Map.of(
+                                "utr", rawUtr,
+                                "bookingId", bookingId,
+                                "customerId", customerId,
+                                "createdAt", Date.from(clock.instant())
+                        ));
+                    }
+                    existing.setPaymentUtr(rawUtr);
+                } else {
+                    existing.setPaymentUtr(null);
+                }
+
+                existing.setPaymentMethod(method);
+                existing.setPaymentStatus(PaymentStatus.PENDING.name());
+                existing.setPaymentSubmittedAt(Date.from(clock.instant()));
+                transaction.set(docRef, existing);
+                return existing;
+            }).get();
 
             String serviceLabel = doc.getServiceName() != null ? doc.getServiceName() : "service";
             String msg = "UPI".equals(method)
-                    ? "Customer submitted UPI payment (UTR: " + utr + ") for " + serviceLabel + ". Please verify and confirm."
+                    ? "Customer submitted UPI payment (UTR: " + doc.getPaymentUtr() + ") for " + serviceLabel + ". Please verify and confirm."
                     : "Customer chose Cash payment for " + serviceLabel + ". Confirm once collected.";
             notifyUser(
                     doc.getProviderId(),
@@ -520,8 +669,12 @@ public class BookingService {
             );
 
             return mapToResponse(doc, null, true, null);
-        } catch (ResourceNotFoundException | UnauthorizedException | BadRequestException e) {
+        } catch (ResourceNotFoundException | UnauthorizedException | BadRequestException | ConflictException e) {
             throw e;
+        } catch (ExecutionException e) {
+            unwrapDomainException(e);
+            log.error("Failed to submit payment selection for booking {}: {}", bookingId, e.getMessage());
+            throw new RuntimeException("Error submitting payment details: " + e.getMessage());
         } catch (Exception e) {
             log.error("Failed to submit payment selection for booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Error submitting payment details: " + e.getMessage());
@@ -530,41 +683,50 @@ public class BookingService {
 
     public BookingResponse confirmCashReceived(String bookingId, String providerId) {
         try {
-            var docRef = firestore.collection("bookings").document(bookingId);
-            var snap = docRef.get().get();
-            if (!snap.exists()) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            BookingDoc doc = snap.toObject(BookingDoc.class);
-            if (doc == null) {
-                throw new ResourceNotFoundException("Booking not found: " + bookingId);
-            }
-            doc.setId(bookingId);
+            BookingDoc doc = firestore.runTransaction(transaction -> {
+                var docRef = firestore.collection("bookings").document(bookingId);
+                var snap = transaction.get(docRef).get();
+                if (!snap.exists()) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                BookingDoc existing = snap.toObject(BookingDoc.class);
+                if (existing == null) {
+                    throw new ResourceNotFoundException("Booking not found: " + bookingId);
+                }
+                existing.setId(bookingId);
 
-            if (!Objects.equals(providerId, doc.getProviderId())) {
-                throw new ForbiddenException("You are not authorized to confirm payment for this booking.");
-            }
-            if (!BookingStatus.COMPLETED.name().equalsIgnoreCase(doc.getStatus())) {
-                throw new BadRequestException("Payment can only be confirmed after the booking is COMPLETED.");
-            }
-            if (doc.getPaymentMethod() == null || "PAY_AFTER_SERVICE".equalsIgnoreCase(doc.getPaymentMethod())) {
-                doc.setPaymentMethod("CASH");
-            }
-            if (!PaymentStatus.PAID.name().equalsIgnoreCase(doc.getPaymentStatus())) {
-                doc.setPaymentStatus(PaymentStatus.PAID.name());
-                docRef.set(doc).get();
-                boolean isUpi = "UPI".equalsIgnoreCase(doc.getPaymentMethod());
-                notifyUser(
-                        doc.getCustomerId(),
-                        NotificationType.PAYMENT_CONFIRMED,
-                        isUpi ? "UPI Payment Verified" : "Cash Payment Confirmed",
-                        "Your provider verified " + (isUpi ? "UPI" : "cash") + " payment for " + (doc.getServiceName() != null ? doc.getServiceName() : "service") + ".",
-                        bookingId
-                );
-            }
+                if (!Objects.equals(providerId, existing.getProviderId())) {
+                    throw new ForbiddenException("You are not authorized to confirm payment for this booking.");
+                }
+                if (!BookingStatus.COMPLETED.name().equalsIgnoreCase(existing.getStatus())) {
+                    throw new ConflictException("Payment can only be confirmed after the booking is COMPLETED.");
+                }
+                if (PaymentStatus.PAID.name().equalsIgnoreCase(existing.getPaymentStatus())) {
+                    throw new ConflictException("Payment has already been confirmed for this booking.");
+                }
+                if (existing.getPaymentMethod() == null || "PAY_AFTER_SERVICE".equalsIgnoreCase(existing.getPaymentMethod())) {
+                    existing.setPaymentMethod("CASH");
+                }
+                existing.setPaymentStatus(PaymentStatus.PAID.name());
+                transaction.set(docRef, existing);
+                return existing;
+            }).get();
+
+            boolean isUpi = "UPI".equalsIgnoreCase(doc.getPaymentMethod());
+            notifyUser(
+                    doc.getCustomerId(),
+                    NotificationType.PAYMENT_CONFIRMED,
+                    isUpi ? "UPI Payment Verified" : "Cash Payment Confirmed",
+                    "Your provider verified " + (isUpi ? "UPI" : "cash") + " payment for " + (doc.getServiceName() != null ? doc.getServiceName() : "service") + ".",
+                    bookingId
+            );
             return mapToResponse(doc, null, false);
-        } catch (ResourceNotFoundException | ForbiddenException | BadRequestException e) {
+        } catch (ResourceNotFoundException | ForbiddenException | BadRequestException | ConflictException e) {
             throw e;
+        } catch (ExecutionException e) {
+            unwrapDomainException(e);
+            log.error("Failed to confirm payment receipt for booking {}: {}", bookingId, e.getMessage());
+            throw new RuntimeException("Error confirming payment: " + e.getMessage());
         } catch (Exception e) {
             log.error("Failed to confirm payment receipt for booking {}: {}", bookingId, e.getMessage());
             throw new RuntimeException("Error confirming payment: " + e.getMessage());
@@ -583,7 +745,7 @@ public class BookingService {
             var requestedSnap = bookingsCol.whereEqualTo("status", BookingStatus.REQUESTED.name()).get().get();
             if (requestedSnap == null || requestedSnap.isEmpty()) return 0;
 
-            long cutoffMs = System.currentTimeMillis() - REQUEST_EXPIRY_MS;
+            long cutoffMs = clock.millis() - REQUEST_EXPIRY_MS;
             for (var docSnap : requestedSnap.getDocuments()) {
                 BookingDoc b = docSnap.toObject(BookingDoc.class);
                 if (b == null || b.getCreatedAt() == null) continue;
@@ -641,18 +803,108 @@ public class BookingService {
         notificationService.createNotification(userId, type, title, message, bookingId);
     }
 
-    private void validateStatusTransition(BookingStatus current, BookingStatus target) {
-        boolean valid = switch (current) {
-            case REQUESTED -> target == BookingStatus.ACCEPTED || target == BookingStatus.REJECTED;
-            case ACCEPTED -> target == BookingStatus.ON_THE_WAY || target == BookingStatus.CANCELLED;
-            case ON_THE_WAY -> target == BookingStatus.ARRIVED || target == BookingStatus.IN_PROGRESS || target == BookingStatus.CANCELLED;
-            case ARRIVED -> target == BookingStatus.IN_PROGRESS || target == BookingStatus.CANCELLED;
-            case IN_PROGRESS -> target == BookingStatus.COMPLETED;
-            default -> false;
-        };
+    private void validateAllowedTransition(BookingStatus current, BookingStatus target, String role) {
+        Map<BookingStatus, Set<String>> allowedTargets = ALLOWED_TRANSITIONS.get(current);
+        Set<String> allowedRoles = allowedTargets != null ? allowedTargets.get(target) : null;
+        if (allowedRoles == null || !allowedRoles.contains(role)) {
+            throw new ConflictException(
+                    "Invalid status transition from " + current + " to " + target + " for role " + role);
+        }
+    }
 
-        if (!valid) {
-            throw new BadRequestException("Invalid status transition from " + current + " to " + target);
+    private void enforceCustomerAbuseLimits(String customerId) {
+        if (customerId == null || customerId.isBlank()) return;
+        try {
+            var bookingsCol = firestore.collection("bookings");
+            if (bookingsCol == null) return;
+
+            if (maxConcurrentRequested > 0) {
+                var requestedQuery = bookingsCol
+                        .whereEqualTo("customerId", customerId)
+                        .whereEqualTo("status", BookingStatus.REQUESTED.name());
+                if (requestedQuery != null) {
+                    var reqSnap = requestedQuery.get().get();
+                    if (reqSnap != null && reqSnap.size() >= maxConcurrentRequested) {
+                        throw new RateLimitExceededException(
+                                "You already have " + maxConcurrentRequested + " pending booking requests. Please wait for a response or cancel one.",
+                                60);
+                    }
+                }
+            }
+
+            if (maxCancellations24h > 0) {
+                var cancelledQuery = bookingsCol
+                        .whereEqualTo("cancelledBy", customerId)
+                        .whereEqualTo("status", BookingStatus.CANCELLED.name());
+                if (cancelledQuery != null) {
+                    var cancelSnap = cancelledQuery.get().get();
+                    if (cancelSnap != null && !cancelSnap.isEmpty()) {
+                        long cutoff = clock.millis() - 86_400_000L;
+                        long recentCount = cancelSnap.getDocuments().stream()
+                                .map(d -> d.toObject(BookingDoc.class))
+                                .filter(Objects::nonNull)
+                                .filter(b -> {
+                                    Date ts = b.getCancelledAt() != null ? b.getCancelledAt() : b.getCreatedAt();
+                                    return ts != null && ts.getTime() >= cutoff;
+                                })
+                                .count();
+                        if (recentCount >= maxCancellations24h) {
+                            throw new RateLimitExceededException(
+                                    "You have reached the limit of " + maxCancellations24h + " cancellations in 24 hours.",
+                                    3600);
+                        }
+                    }
+                }
+            }
+        } catch (RateLimitExceededException e) {
+            throw e;
+        } catch (Exception e) {
+            log.debug("Skipped customer abuse limit check: {}", e.getMessage());
+        }
+    }
+
+    private String resolveStartOtpInTx(com.google.cloud.firestore.Transaction transaction, DocumentReference bookingRef, BookingDoc doc) {
+        try {
+            if (bookingRef != null) {
+                var secretsCol = bookingRef.collection("secrets");
+                if (secretsCol != null) {
+                    var otpRef = secretsCol.document("otp");
+                    if (otpRef != null) {
+                        var otpSnap = transaction.get(otpRef).get();
+                        if (otpSnap != null && otpSnap.exists()) {
+                            String secretOtp = otpSnap.getString("startOtp");
+                            if (secretOtp != null && !secretOtp.isBlank()) {
+                                return secretOtp;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Could not read secret OTP in tx for booking {}: {}", doc != null ? doc.getId() : null, e.getMessage());
+        }
+        return doc != null ? doc.getStartOtp() : null;
+    }
+
+    private boolean isAdminUserInTx(com.google.cloud.firestore.Transaction transaction, String uid) {
+        if (uid == null || uid.isBlank()) return false;
+        try {
+            var usersCol = firestore.collection("users");
+            if (usersCol == null) return false;
+            var userRef = usersCol.document(uid);
+            if (userRef == null) return false;
+            var snap = transaction.get(userRef).get();
+            if (snap != null && snap.exists()) {
+                return "ADMIN".equalsIgnoreCase(snap.getString("role"));
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void unwrapDomainException(ExecutionException e) {
+        Throwable c = e.getCause();
+        if (c instanceof RuntimeException re) {
+            throw re;
         }
     }
 
@@ -796,6 +1048,6 @@ public class BookingService {
 
     private LocalDateTime toLocalDateTime(Date date) {
         if (date == null) return null;
-        return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        return date.toInstant().atZone(IST_ZONE).toLocalDateTime();
     }
 }

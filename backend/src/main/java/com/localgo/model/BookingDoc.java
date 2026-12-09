@@ -38,6 +38,7 @@ public class BookingDoc {
     private String status;
     private String cancelledBy;
     private String cancellationReason;
+    private Date cancelledAt;
     private Long amount; // stored in paise (100 paise = 1 INR)
     private Long extraAmountPaise; // optional extra charges in paise
     private String workSummary;

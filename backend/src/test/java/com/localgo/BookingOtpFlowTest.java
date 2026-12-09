@@ -5,7 +5,7 @@ import com.google.cloud.firestore.CollectionReference;
 import com.google.cloud.firestore.DocumentReference;
 import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Firestore;
-import com.google.cloud.firestore.WriteResult;
+import com.google.cloud.firestore.Transaction;
 import com.localgo.dto.request.StatusUpdateRequest;
 import com.localgo.dto.response.BookingResponse;
 import com.localgo.enums.BookingStatus;
@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -38,9 +39,6 @@ class BookingOtpFlowTest {
 
     @Mock
     private DocumentSnapshot bookingSnapshot;
-
-    @Mock
-    private WriteResult writeResult;
 
     private BookingService bookingService;
 
@@ -65,12 +63,16 @@ class BookingOtpFlowTest {
                 .completionOtp("9999")
                 .build();
 
+        Transaction tx = mock(Transaction.class);
+        when(firestore.runTransaction(any())).thenAnswer(inv -> {
+            Transaction.Function<?> fn = inv.getArgument(0);
+            return ApiFutures.immediateFuture(fn.updateCallback(tx));
+        });
         lenient().when(firestore.collection("bookings")).thenReturn(bookingsCollection);
         when(bookingsCollection.document("book-1")).thenReturn(bookingDocRef);
-        when(bookingDocRef.get()).thenReturn(ApiFutures.immediateFuture(bookingSnapshot));
+        when(tx.get(bookingDocRef)).thenReturn(ApiFutures.immediateFuture(bookingSnapshot));
         when(bookingSnapshot.exists()).thenReturn(true);
         when(bookingSnapshot.toObject(BookingDoc.class)).thenReturn(booking);
-        when(bookingDocRef.set(any(BookingDoc.class))).thenReturn(ApiFutures.immediateFuture(writeResult));
         lenient().when(firestore.collection("providers")).thenReturn(bookingsCollection);
 
         StatusUpdateRequest wrongStart = new StatusUpdateRequest();

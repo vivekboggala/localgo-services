@@ -81,9 +81,14 @@ class SecurityHardeningTest {
                 .amount(30000L)
                 .build();
 
+        Transaction tx = mock(Transaction.class);
+        when(firestore.runTransaction(any())).thenAnswer(inv -> {
+            Transaction.Function<?> fn = inv.getArgument(0);
+            return ApiFutures.immediateFuture(fn.updateCallback(tx));
+        });
         when(firestore.collection("bookings")).thenReturn(bookingsCollection);
         when(bookingsCollection.document("b-1")).thenReturn(bookingDocRef);
-        when(bookingDocRef.get()).thenReturn(ApiFutures.immediateFuture(bookingSnap));
+        when(tx.get(bookingDocRef)).thenReturn(ApiFutures.immediateFuture(bookingSnap));
         when(bookingSnap.exists()).thenReturn(true);
         when(bookingSnap.toObject(BookingDoc.class)).thenReturn(existing);
         when(firestore.collection("users")).thenReturn(usersCollection);
@@ -91,13 +96,12 @@ class SecurityHardeningTest {
         DocumentReference strangerUserRef = mock(DocumentReference.class);
         DocumentSnapshot strangerSnap = mock(DocumentSnapshot.class);
         when(usersCollection.document("stranger-99")).thenReturn(strangerUserRef);
-        when(strangerUserRef.get()).thenReturn(ApiFutures.immediateFuture(strangerSnap));
+        when(tx.get(strangerUserRef)).thenReturn(ApiFutures.immediateFuture(strangerSnap));
         when(strangerSnap.exists()).thenReturn(false);
 
         assertThrows(ForbiddenException.class,
                 () -> bookingService.cancelBooking("b-1", "stranger-99", "not mine"));
 
-        when(bookingDocRef.set(any(BookingDoc.class))).thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)));
         BookingResponse adminCancelled = bookingService.cancelBooking("b-1", "admin-1", "ops cancel", true);
         assertEquals(BookingStatus.CANCELLED, adminCancelled.getStatus());
         assertEquals("admin-1", adminCancelled.getCancelledBy());
@@ -122,6 +126,12 @@ class SecurityHardeningTest {
         ProviderDoc provider = ProviderDoc.builder()
                 .id("prov-1")
                 .name("Bob Plumbing")
+                .verificationStatus("VERIFIED")
+                .available(true)
+                .lastSeenAt(System.currentTimeMillis())
+                .latitude(12.97)
+                .longitude(77.59)
+                .serviceRadiusKm(15.0)
                 .services(List.of(ProviderServiceItem.builder()
                         .serviceId("plumber")
                         .serviceName("Plumber")
@@ -131,7 +141,7 @@ class SecurityHardeningTest {
 
         Transaction transaction = mock(Transaction.class);
         when(firestore.runTransaction(any())).thenAnswer(inv -> {
-            com.google.cloud.firestore.Transaction.Function<BookingResponse> fn = inv.getArgument(0);
+            com.google.cloud.firestore.Transaction.Function<Object> fn = inv.getArgument(0);
             return ApiFutures.immediateFuture(fn.updateCallback(transaction));
         });
 
@@ -163,7 +173,6 @@ class SecurityHardeningTest {
         when(transaction.get(provRef)).thenReturn(ApiFutures.immediateFuture(provSnap));
         when(provSnap.exists()).thenReturn(true);
         when(provSnap.getString("name")).thenReturn("Bob Plumbing");
-        when(provSnap.getString("phone")).thenReturn(null);
         when(provSnap.toObject(ProviderDoc.class)).thenReturn(provider);
 
         DocumentReference privRef = mock(DocumentReference.class);
@@ -211,11 +220,11 @@ class SecurityHardeningTest {
 
         // Provider can verify startOtp via backend transition
         DocumentSnapshot secretSnap = mock(DocumentSnapshot.class);
-        when(otpSecretRef.get()).thenReturn(ApiFutures.immediateFuture(secretSnap));
+        when(transaction.get(newBookingRef)).thenReturn(ApiFutures.immediateFuture(bookingSnap));
+        when(transaction.get(otpSecretRef)).thenReturn(ApiFutures.immediateFuture(secretSnap));
         when(secretSnap.exists()).thenReturn(true);
         when(secretSnap.getString("startOtp")).thenReturn(resp.getStartOtp());
         savedBookingCaptor.getValue().setStatus(BookingStatus.ARRIVED.name());
-        when(newBookingRef.set(any(BookingDoc.class))).thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)));
 
         StatusUpdateRequest startReq = new StatusUpdateRequest();
         startReq.setStatus(BookingStatus.IN_PROGRESS);

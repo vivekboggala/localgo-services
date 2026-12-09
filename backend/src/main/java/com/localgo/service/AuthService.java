@@ -44,7 +44,8 @@ public class AuthService {
 
         if (purpose == OtpPurpose.EMAIL_VERIFICATION) {
             if (isEmailVerifiedAndRegistered(cleanEmail)) {
-                throw new BadRequestException("An account with this email already exists. Please sign in.");
+                log.info("Verification OTP requested for already-registered email {}", cleanEmail);
+                return;
             }
             otpService.generateAndSendOtp(cleanEmail, OtpPurpose.EMAIL_VERIFICATION);
         } else {
@@ -254,18 +255,9 @@ public class AuthService {
                 }
             }
 
-            UserRecord record = firebaseAuth.getUser(uid);
-            UserDoc newUser = UserDoc.builder()
-                    .id(uid)
-                    .name(record.getDisplayName() != null ? record.getDisplayName() : "User")
-                    .email(record.getEmail())
-                    .phone(record.getPhoneNumber() != null ? record.getPhoneNumber() : "")
-                    .role(Role.CUSTOMER.name())
-                    .emailVerified(record.isEmailVerified())
-                    .createdAt(new Date())
-                    .build();
-            firestore.collection("users").document(uid).set(newUser).get();
-            return mapToUserResponse(newUser);
+            throw new ResourceNotFoundException("User profile not found for uid: " + uid);
+        } catch (ResourceNotFoundException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Failed to get current user for uid {}: {}", uid, e.getMessage());
             throw new ResourceNotFoundException("User not found: " + e.getMessage());

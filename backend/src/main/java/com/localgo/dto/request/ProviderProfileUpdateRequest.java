@@ -6,11 +6,13 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 @Data
 public class ProviderProfileUpdateRequest {
     @NotBlank(message = "Description is required")
+    @Size(max = 1000, message = "Description cannot exceed 1000 characters")
     private String description;
 
     @NotNull(message = "Experience years is required")
@@ -26,7 +28,8 @@ public class ProviderProfileUpdateRequest {
     @DecimalMax(value = "100.0", message = "Service radius cannot exceed 100 km")
     private Double serviceRadiusKm;
 
-    @DecimalMin(value = "0.0", message = "Starting price cannot be negative")
+    @DecimalMin(value = "1.00", message = "Starting price must be at least 1.00")
+    @DecimalMax(value = "100000.00", message = "Starting price cannot exceed 100000.00")
     private Double startingPrice;
 
     private String address;
