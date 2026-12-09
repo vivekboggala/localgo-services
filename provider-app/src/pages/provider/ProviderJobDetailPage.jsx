@@ -459,7 +459,10 @@ export const ProviderJobDetailPanel = ({ jobId, embedded = false, onStatusChange
                   {job.customerName || 'Customer'}
                 </h2>
                 <p className="text-ds-12 text-gray-600 dark:text-gray-400">
-                  {job.customerPhone || 'Phone available on acceptance'}
+                  {job.customerPhone ||
+                    (job.contactExpired || ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(job.status)
+                      ? 'Contact details are no longer available'
+                      : 'Phone available on acceptance')}
                 </p>
               </div>
             </div>
@@ -512,7 +515,12 @@ export const ProviderJobDetailPanel = ({ jobId, embedded = false, onStatusChange
                 <MapPin className="w-4 h-4 text-brand-yellow" /> Doorstep Address
               </span>
               <p className="text-ds-14 font-semibold text-brand-ink dark:text-brand-white leading-relaxed">
-                {job.address || (job.areaLabel ? `${job.areaLabel} (exact address revealed on acceptance)` : 'Exact address available on acceptance')}
+                {job.address ||
+                  (job.contactExpired || ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(job.status)
+                    ? `${job.areaLabel ? job.areaLabel + ' — ' : ''}Contact details are no longer available`
+                    : (job.areaLabel
+                        ? `${job.areaLabel} (exact address revealed on acceptance)`
+                        : 'Exact address available on acceptance'))}
                 {job.distanceKm != null && !job.address ? ` · ~${job.distanceKm} km away` : ''}
               </p>
             </div>

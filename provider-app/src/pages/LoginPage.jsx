@@ -46,6 +46,12 @@ export const LoginPage = () => {
         navigate('/dashboard');
       }
     } catch (err) {
+      if (err?.code === 'PROFILE_INCOMPLETE') {
+        const clean = (err.email || email).trim().toLowerCase();
+        showToast.info('Finish setting up your partner account to continue.');
+        navigate(`/verify-email?mode=recover&email=${encodeURIComponent(clean)}`);
+        return;
+      }
       const msg = err.response?.data?.message || err.message || 'Invalid email or password.';
       setError(msg);
       showToast.error(msg.replace('EMAIL_NOT_VERIFIED: ', ''));

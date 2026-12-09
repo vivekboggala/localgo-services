@@ -92,6 +92,12 @@ public class BookingService {
     @Value("${app.payment.utr-regex:^[A-Za-z0-9]{12}$}")
     private String utrRegex = "^[A-Za-z0-9]{12}$";
 
+    @Value("${app.booking.contact-grace-seconds:86400}")
+    private long contactGraceSeconds = 86_400L;
+
+    @Value("${app.presence.ttl-seconds:150}")
+    private long presenceTtlSeconds = 150L;
+
     public void setDemoVisible(boolean demoVisible) {
         this.demoVisible = demoVisible;
     }
@@ -114,6 +120,14 @@ public class BookingService {
 
     public void setUtrRegex(String utrRegex) {
         this.utrRegex = utrRegex;
+    }
+
+    public void setContactGraceSeconds(long contactGraceSeconds) {
+        this.contactGraceSeconds = contactGraceSeconds;
+    }
+
+    public void setPresenceTtlSeconds(long presenceTtlSeconds) {
+        this.presenceTtlSeconds = presenceTtlSeconds;
     }
 
     public BookingService(Firestore firestore) {
@@ -272,10 +286,11 @@ public class BookingService {
                     }
                 } catch (Exception ignored) {}
 
+                long presenceTtlMs = presenceTtlSeconds > 0 ? presenceTtlSeconds * 1000L : ProviderService.PRESENCE_TIMEOUT_MS;
                 if (Boolean.TRUE.equals(effectiveManualOffline)
                         || !Boolean.TRUE.equals(effectiveAvailable)
                         || effectiveLastActive == null
-                        || (clock.millis() - effectiveLastActive) >= ProviderService.PRESENCE_TIMEOUT_MS) {
+                        || (clock.millis() - effectiveLastActive) >= presenceTtlMs) {
                     throw new BadRequestException("Selected provider is currently offline.");
                 }
                 Double effectiveProvLat = providerExactLat != null ? providerExactLat : p.getLatitude();
@@ -1051,15 +1066,23 @@ public class BookingService {
         }
 
         BookingStatus parsedStatus = doc.getStatus() != null ? BookingStatus.valueOf(doc.getStatus()) : BookingStatus.REQUESTED;
-        boolean acceptedOrLater = Set.of(
+        boolean activeForContact = Set.of(
                 BookingStatus.ACCEPTED,
                 BookingStatus.ON_THE_WAY,
                 BookingStatus.ARRIVED,
-                BookingStatus.IN_PROGRESS,
-                BookingStatus.COMPLETED
+                BookingStatus.IN_PROGRESS
         ).contains(parsedStatus);
-        boolean exposeProviderPhone = acceptedOrLater;
-        boolean exposeCustomerContact = includeOtps || acceptedOrLater;
+        boolean withinCompletedGrace = parsedStatus == BookingStatus.COMPLETED
+                && doc.getCompletedAt() != null
+                && (clock.millis() - doc.getCompletedAt().getTime()) <= contactGraceSeconds * 1000L;
+        boolean exposeProviderPhone = activeForContact || parsedStatus == BookingStatus.COMPLETED;
+        boolean exposeCustomerContact = includeOtps || activeForContact || withinCompletedGrace;
+        boolean contactExpired = !includeOtps && !exposeCustomerContact && Set.of(
+                BookingStatus.COMPLETED,
+                BookingStatus.CANCELLED,
+                BookingStatus.REJECTED,
+                BookingStatus.EXPIRED
+        ).contains(parsedStatus);
 
         String visibleStartOtp = includeOtps
                 ? (resolvedStartOtp != null && !resolvedStartOtp.isBlank() ? resolvedStartOtp : doc.getStartOtp())
@@ -1118,6 +1141,7 @@ public class BookingService {
                 .longitude(resolvedLng)
                 .address(resolvedAddress)
                 .areaLabel(doc.getAreaLabel())
+                .contactExpired(contactExpired)
                 .scheduledDate(sDate)
                 .scheduledTime(sTime)
                 .estimatedDurationMins(doc.getEstimatedDurationMins())

@@ -48,6 +48,12 @@ export const AuthProvider = ({ children }) => {
         return res.data.data;
       }
     } catch (err) {
+      if (err?.response?.status === 403 && err?.response?.data?.data?.code === 'PROFILE_INCOMPLETE') {
+        const recErr = new Error('PROFILE_INCOMPLETE');
+        recErr.code = 'PROFILE_INCOMPLETE';
+        recErr.email = err.response.data.data.email || '';
+        throw recErr;
+      }
       console.warn('Failed to fetch user profile:', err);
     }
     return null;
@@ -120,6 +126,9 @@ export const AuthProvider = ({ children }) => {
       api.put('/provider/presence', { online: true, forceOnline: true }).catch(() => {});
       return resolvedUser;
     } catch (fbErr) {
+      if (fbErr?.code === 'PROFILE_INCOMPLETE') {
+        throw fbErr;
+      }
       throw new Error(mapFirebaseLoginError(fbErr));
     }
   };
@@ -147,10 +156,15 @@ export const AuthProvider = ({ children }) => {
       throw new Error(res.data?.message || 'Provider registration failed.');
     }
 
-    const cred = await signInWithEmailAndPassword(auth, formData.email.trim(), formData.password);
-    await cred.user.getIdToken();
-    localStorage.removeItem('localgo_token');
-    setFirebaseUser(cred.user);
+    if (formData.password) {
+      const cred = await signInWithEmailAndPassword(auth, formData.email.trim(), formData.password);
+      await cred.user.getIdToken();
+      localStorage.removeItem('localgo_token');
+      setFirebaseUser(cred.user);
+    } else if (auth.currentUser) {
+      await auth.currentUser.getIdToken(true);
+      setFirebaseUser(auth.currentUser);
+    }
 
     const createdUser = res.data.data.user;
     setUser(createdUser);

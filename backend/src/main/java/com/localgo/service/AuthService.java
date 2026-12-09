@@ -16,6 +16,8 @@ import com.localgo.dto.response.UserResponse;
 import com.localgo.enums.OtpPurpose;
 import com.localgo.enums.Role;
 import com.localgo.exception.BadRequestException;
+import com.localgo.exception.ConflictException;
+import com.localgo.exception.ForbiddenException;
 import com.localgo.exception.ResourceNotFoundException;
 import com.localgo.model.ProviderDoc;
 import com.localgo.model.ProviderServiceItem;
@@ -73,6 +75,13 @@ public class AuthService {
     }
 
     public AuthResponse registerCustomerWithOtp(RegisterRequest request, String authenticatedUid) {
+        return registerCustomerWithOtp(request, authenticatedUid, null);
+    }
+
+    public AuthResponse registerCustomerWithOtp(RegisterRequest request, String authenticatedUid, String authenticatedEmail) {
+        if (authenticatedUid != null && !authenticatedUid.isBlank()) {
+            verifyRecoveryOwnership(authenticatedUid, authenticatedEmail, request.getEmail());
+        }
         otpService.validateVerifiedRegistrationToken(request.getEmail(), request.getOtpVerificationToken());
         AuthResponse response = registerCustomer(request, authenticatedUid);
         otpService.markRegistrationTokenUsed(request.getEmail());
@@ -80,10 +89,42 @@ public class AuthService {
     }
 
     public AuthResponse registerProviderWithOtp(ProviderRegisterRequest request, String authenticatedUid) {
+        return registerProviderWithOtp(request, authenticatedUid, null);
+    }
+
+    public AuthResponse registerProviderWithOtp(ProviderRegisterRequest request, String authenticatedUid, String authenticatedEmail) {
+        if (authenticatedUid != null && !authenticatedUid.isBlank()) {
+            verifyRecoveryOwnership(authenticatedUid, authenticatedEmail, request.getEmail());
+        }
         otpService.validateVerifiedRegistrationToken(request.getEmail(), request.getOtpVerificationToken());
         AuthResponse response = registerProvider(request, authenticatedUid);
         otpService.markRegistrationTokenUsed(request.getEmail());
         return response;
+    }
+
+    private void verifyRecoveryOwnership(String authenticatedUid, String authenticatedEmail, String requestEmail) {
+        String cleanReqEmail = requestEmail != null ? requestEmail.trim().toLowerCase() : "";
+        String effectiveAuthEmail = authenticatedEmail;
+        if ((effectiveAuthEmail == null || effectiveAuthEmail.isBlank()) && firebaseAuth != null) {
+            try {
+                UserRecord rec = firebaseAuth.getUser(authenticatedUid);
+                if (rec != null) {
+                    effectiveAuthEmail = rec.getEmail();
+                }
+            } catch (Exception ignored) {}
+        }
+        if (effectiveAuthEmail != null && !effectiveAuthEmail.isBlank()
+                && !effectiveAuthEmail.trim().equalsIgnoreCase(cleanReqEmail)) {
+            throw new ForbiddenException("Email does not match the authenticated Firebase account.");
+        }
+        try {
+            var existing = firestore.collection("users").document(authenticatedUid).get().get();
+            if (existing != null && existing.exists()) {
+                throw new ConflictException("Account profile already exists.");
+            }
+        } catch (ConflictException ce) {
+            throw ce;
+        } catch (Exception ignored) {}
     }
 
     public AuthResponse registerCustomer(RegisterRequest request, String authenticatedUid) {

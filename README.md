@@ -98,7 +98,7 @@ Security rules (`firestore.rules`) deny all direct client writes (`allow write: 
 | `BREVO_API_KEY` / `RESEND_API_KEY` / `EMAIL_WEBHOOK_URL` | Optional HTTP transactional email providers for OTP delivery | Empty |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM` | Optional SMTP credentials for OTP delivery | Empty |
 | `DEV_OTP_LOGGING` | Log OTPs to console during local development only | `false` |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated extra CORS origins merged with localhost & Vercel defaults | Empty |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated exact allowed origins with **no trailing slash** (e.g. `https://app1.vercel.app,https://app2.vercel.app`) | Empty (logs WARN in prod) |
 | `VITE_API_BASE_URL` | Backend base URL for frontend Vite apps | `https://localgo-services-1.onrender.com/` |
 
 ---

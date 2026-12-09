@@ -52,6 +52,30 @@ export const useProviderPresence = (enabled) => {
 
   const lastSentAtRef = useRef(0);
   const lastOnlineRef = useRef(null);
+  const wakeLockRef = useRef(null);
+
+  const releaseWakeLock = useCallback(async () => {
+    try {
+      if (wakeLockRef.current) {
+        await wakeLockRef.current.release();
+        wakeLockRef.current = null;
+      }
+    } catch {
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const requestWakeLock = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.wakeLock?.request) return;
+    if (document.visibilityState !== 'visible') return;
+    try {
+      if (!wakeLockRef.current || wakeLockRef.current.released) {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      }
+    } catch {
+      // Wake Lock can be rejected by battery saver or browser policy
+    }
+  }, []);
 
   const sendHeartbeat = useCallback(async (force = false) => {
     if (!enabled) return;
@@ -71,9 +95,18 @@ export const useProviderPresence = (enabled) => {
   }, [enabled, available]);
 
   useEffect(() => {
+    if (enabled && available) {
+      requestWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+  }, [enabled, available, requestWakeLock, releaseWakeLock]);
+
+  useEffect(() => {
     if (!enabled) {
       setAvailable(null);
       setOnlineSince(null);
+      releaseWakeLock();
       return;
     }
 
@@ -87,12 +120,16 @@ export const useProviderPresence = (enabled) => {
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
-        sendHeartbeat();
+        sendHeartbeat(true);
+        if (lastOnlineRef.current) {
+          requestWakeLock();
+        }
       }
     };
 
     const handleSync = (e) => {
       if (typeof e.detail?.available === 'boolean') {
+        lastOnlineRef.current = e.detail.available;
         setAvailable(e.detail.available);
         setOnlineSince(e.detail.onlineSince ?? null);
       }
@@ -107,8 +144,9 @@ export const useProviderPresence = (enabled) => {
       window.removeEventListener('focus', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener(PROVIDER_AVAILABILITY_EVENT, handleSync);
+      releaseWakeLock();
     };
-  }, [enabled, sendHeartbeat]);
+  }, [enabled, sendHeartbeat, requestWakeLock, releaseWakeLock]);
 
   const toggleAvailability = useCallback(async (forceState = null) => {
     if (updating) return null;

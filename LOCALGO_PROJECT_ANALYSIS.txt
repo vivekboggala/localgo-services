@@ -617,6 +617,7 @@ B. Ordered Deploy Checklist & Rollback Notes
      - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-otp-secrets.mjs` -> then `--apply --project=localgo-824dd`
      - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-provider-private-fields.mjs` -> then `--apply --project=localgo-824dd`
      - `FIREBASE_CREDENTIALS_PATH=<path> node migrate-booking-contact-private.mjs` -> then `--apply --project=localgo-824dd`
+     - `FIREBASE_CREDENTIALS_PATH=<path> node mark-demo-providers.mjs` -> then `--apply --project=localgo-824dd`
      - Rollback: `provider_private`, `secrets/otp`, and `private/contact` preserve all original fields; re-run or restore from step 1 backup if needed.
   5. Deploy Firestore Rules & Indexes (AFTER migrations complete):
      - `firebase deploy --only firestore:rules,firestore:indexes`
@@ -1144,9 +1145,9 @@ F. ROLLOUT ORDER FOR MIGRATIONS
 1. Export Firestore backup + enable PITR in GCP Console.
 2. Deploy updated Spring Boot backend (supports dual-read/dual-write for both old
    and new formats).
-3. Run all 3 migration scripts in dry-run, then `--apply --project=localgo-824dd`:
+3. Run all 4 migration scripts in dry-run, then `--apply --project=localgo-824dd`:
    `migrate-booking-otp-secrets.mjs`, `migrate-provider-private-fields.mjs`,
-   `migrate-booking-contact-private.mjs`.
+   `migrate-booking-contact-private.mjs`, `mark-demo-providers.mjs`.
 4. Deploy `firestore.rules` & `firestore.indexes.json` (`firebase deploy --only
    firestore:rules,firestore:indexes`).
 5. Deploy `customer-app`, `provider-app`, and `admin-app` on Vercel.

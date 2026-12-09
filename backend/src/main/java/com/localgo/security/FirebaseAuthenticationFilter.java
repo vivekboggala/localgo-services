@@ -46,6 +46,9 @@ public class FirebaseAuthenticationFilter extends OncePerRequestFilter {
                 if (!userDoc.exists()) {
                     log.warn("Authenticated Firebase UID {} has no users/{{uid}} profile; denying protected endpoint access", uid);
                     request.setAttribute("firebaseVerifiedUid", uid);
+                    if (decodedToken.getEmail() != null) {
+                        request.setAttribute("firebaseVerifiedEmail", decodedToken.getEmail());
+                    }
                     SecurityContextHolder.clearContext();
                     filterChain.doFilter(request, response);
                     return;

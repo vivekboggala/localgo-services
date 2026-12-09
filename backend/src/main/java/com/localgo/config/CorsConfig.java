@@ -1,9 +1,11 @@
 package com.localgo.config;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -31,6 +33,9 @@ public class CorsConfig {
 
     @Value("${app.cors.allowed-origins:}")
     private String configuredAllowedOrigins = "";
+
+    @Autowired(required = false)
+    private Environment environment;
 
     public void setAllowPreview(boolean allowPreview) {
         this.allowPreview = allowPreview;
@@ -61,6 +66,8 @@ public class CorsConfig {
                     .filter(s -> !s.isEmpty())
                     .collect(Collectors.toList());
             originSet.addAll(envOrigins);
+        } else if (!isLocalDevOrTestProfile()) {
+            log.warn("CORS_ALLOWED_ORIGINS is empty in non-dev/test profile; external browser calls from non-default origins will be blocked.");
         }
 
         log.info("CORS allowed origins configured (allowPreview={}): {}", allowPreview, originSet);
@@ -78,5 +85,13 @@ public class CorsConfig {
     @Bean
     public CorsFilter corsFilter(CorsConfigurationSource corsConfigurationSource) {
         return new CorsFilter(corsConfigurationSource);
+    }
+
+    private boolean isLocalDevOrTestProfile() {
+        if (environment == null) {
+            return true;
+        }
+        List<String> profiles = Arrays.asList(environment.getActiveProfiles());
+        return profiles.contains("dev") || profiles.contains("test") || profiles.contains("e2e");
     }
 }

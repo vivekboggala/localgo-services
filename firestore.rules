@@ -46,7 +46,14 @@ service cloud.firestore {
           get(/databases/$(database)/documents/bookings/$(id)).data.customerId == request.auth.uid ||
           (
             get(/databases/$(database)/documents/bookings/$(id)).data.providerId == request.auth.uid &&
-            get(/databases/$(database)/documents/bookings/$(id)).data.status in ['ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']
+            (
+              get(/databases/$(database)/documents/bookings/$(id)).data.status in ['ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'] ||
+              (
+                get(/databases/$(database)/documents/bookings/$(id)).data.status == 'COMPLETED' &&
+                get(/databases/$(database)/documents/bookings/$(id)).data.completedAt != null &&
+                request.time <= get(/databases/$(database)/documents/bookings/$(id)).data.completedAt + duration.value(24, 'h')
+              )
+            )
           )
         );
         allow write: if false;

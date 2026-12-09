@@ -13,6 +13,7 @@ const VerifyEmailPage = () => {
   const { registerCustomer } = useContext(AuthContext);
 
   const isExistingVerification = searchParams.get('mode') === 'verify-existing';
+  const isRecoverMode = searchParams.get('mode') === 'recover';
   const queryEmail = searchParams.get('email') || '';
 
   const pendingRegistration = useMemo(() => {
@@ -32,9 +33,11 @@ const VerifyEmailPage = () => {
   }, [location.state, queryEmail]);
 
   const email = pendingRegistration?.payload?.email || queryEmail || '';
-  const needsPasswordReentry = !isExistingVerification && Boolean(pendingRegistration) && !pendingRegistration?.payload?.password;
+  const needsPasswordReentry = !isExistingVerification && !isRecoverMode && Boolean(pendingRegistration) && !pendingRegistration?.payload?.password;
 
   const [reenteredPassword, setReenteredPassword] = useState('');
+  const [recoverName, setRecoverName] = useState('');
+  const [recoverPhone, setRecoverPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [verifiedToken, setVerifiedToken] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -55,13 +58,18 @@ const VerifyEmailPage = () => {
       return;
     }
 
-    if (!email || (!isExistingVerification && !pendingRegistration)) {
+    if (!email || (!isExistingVerification && !isRecoverMode && !pendingRegistration)) {
       setError('Registration details are missing. Please restart signup.');
       return;
     }
 
+    if (isRecoverMode && (!recoverName.trim() || !recoverPhone.trim())) {
+      setError('Please enter your full name and phone number to finish setting up your account.');
+      return;
+    }
+
     const effectivePassword = pendingRegistration?.payload?.password || reenteredPassword;
-    if (!isExistingVerification && (!effectivePassword || effectivePassword.length < 6)) {
+    if (!isExistingVerification && !isRecoverMode && (!effectivePassword || effectivePassword.length < 6)) {
       setError('Please re-enter your password (min 6 characters) to complete registration.');
       return;
     }
@@ -94,11 +102,18 @@ const VerifyEmailPage = () => {
         return;
       }
 
-      const registrationPayload = {
-        ...pendingRegistration.payload,
-        password: effectivePassword,
-        otpVerificationToken: verificationToken,
-      };
+      const registrationPayload = isRecoverMode
+        ? {
+            name: recoverName.trim(),
+            email: email.trim().toLowerCase(),
+            phone: recoverPhone.trim(),
+            otpVerificationToken: verificationToken,
+          }
+        : {
+            ...pendingRegistration.payload,
+            password: effectivePassword,
+            otpVerificationToken: verificationToken,
+          };
 
       await registerCustomer(registrationPayload);
 
@@ -143,7 +158,7 @@ const VerifyEmailPage = () => {
     }
   };
 
-  if (!email || (!isExistingVerification && !pendingRegistration)) {
+  if (!email || (!isExistingVerification && !isRecoverMode && !pendingRegistration)) {
     return (
       <AuthSplitLayout badgeText="Email Verification">
         <div className="bg-brand-white rounded-sheet border border-gray-200 shadow-sheet p-6 sm:p-8 space-y-5">
@@ -172,12 +187,42 @@ const VerifyEmailPage = () => {
       <div className="bg-brand-white rounded-sheet border border-gray-200 shadow-sheet p-6 sm:p-8 space-y-6">
         <div className="space-y-2">
           <h1 className="font-display font-bold text-ds-24 text-brand-ink tracking-tight">
-            Verify your email
+            {isRecoverMode ? 'Finish setting up your account' : 'Verify your email'}
           </h1>
           <p className="text-ds-14 text-gray-600">
-            Enter the 6-digit verification code sent to <span className="font-semibold text-brand-ink">{email}</span>
+            {isRecoverMode
+              ? <>Complete your profile and verify <span className="font-semibold text-brand-ink">{email}</span> via OTP.</>
+              : <>Enter the 6-digit verification code sent to <span className="font-semibold text-brand-ink">{email}</span></>}
           </p>
         </div>
+
+        {isRecoverMode && (
+          <div className="space-y-3 bg-gray-50 p-4 rounded-card border border-gray-200">
+            <div className="space-y-1">
+              <label className="block text-ds-12 font-semibold text-gray-700">Full Name</label>
+              <input
+                type="text"
+                value={recoverName}
+                onChange={(e) => setRecoverName(e.target.value)}
+                placeholder="Your full name"
+                className="w-full h-10 px-3 rounded-input border border-gray-200 text-ds-14 text-brand-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-ds-12 font-semibold text-gray-700">Phone Number</label>
+              <input
+                type="tel"
+                value={recoverPhone}
+                onChange={(e) => setRecoverPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="w-full h-10 px-3 rounded-input border border-gray-200 text-ds-14 text-brand-ink"
+              />
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={handleResend} disabled={cooldownLeft > 0}>
+              {cooldownLeft > 0 ? `Resend OTP (${cooldownLeft}s)` : 'Send Verification Code'}
+            </Button>
+          </div>
+        )}
 
         {needsPasswordReentry && (
           <div className="space-y-1.5">

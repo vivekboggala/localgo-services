@@ -385,7 +385,18 @@ export const ProviderLayout = () => {
 
         {/* Main Content Full Remaining Width with max-w-7xl + 24-32px desktop padding */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8">
-          <div className="max-w-7xl mx-auto">
+          <div className="max-w-7xl mx-auto space-y-4">
+            {available && (
+              <div
+                role="status"
+                className="rounded-card bg-status-success/10 border border-status-success/30 px-4 py-2.5 flex items-center gap-2.5 text-ds-12 text-brand-ink dark:text-brand-white"
+              >
+                <span className="w-2 h-2 rounded-full bg-status-success animate-pulse shrink-0" />
+                <span>
+                  <strong>You are Online.</strong> Keep this tab open and your screen awake to receive booking requests — closing or backgrounding this tab will mark you offline after ~2.5 minutes.
+                </span>
+              </div>
+            )}
             <Outlet />
           </div>
         </main>

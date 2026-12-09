@@ -38,10 +38,27 @@ async function main() {
     geohash: 'tdr1y1',
   });
 
+  await db.collection('providers').doc('demo-prov-blr-elec-1').set({
+    name: 'Demo Pro Seeded',
+    email: null,
+    phone: null,
+    address: null,
+    upiId: null,
+    latitude: 12.97,
+    longitude: 77.595,
+    geohash: 'tdr1y1',
+  });
+  await db.collection('bookings').doc('b_demo_ref').set({
+    customerId: 'c1',
+    providerId: 'demo-prov-blr-elec-1',
+    areaLabel: 'Bengaluru',
+  });
+
   const scripts = [
     'migrate-booking-otp-secrets.mjs',
     'migrate-provider-private-fields.mjs',
     'migrate-booking-contact-private.mjs',
+    'mark-demo-providers.mjs',
   ];
 
   for (const script of scripts) {

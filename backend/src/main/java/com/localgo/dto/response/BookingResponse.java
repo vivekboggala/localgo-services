@@ -44,6 +44,7 @@ public class BookingResponse {
     private Double longitude;
     private String address;
     private String areaLabel;
+    private boolean contactExpired;
     private String city;
     private String state;
     private String country;

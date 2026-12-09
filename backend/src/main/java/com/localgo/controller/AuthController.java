@@ -62,7 +62,8 @@ public class AuthController {
             Authentication authentication,
             HttpServletRequest httpRequest) {
         String uid = resolveUid(authentication, httpRequest);
-        AuthResponse response = authService.registerCustomerWithOtp(request, uid);
+        String verifiedEmail = resolveVerifiedEmail(httpRequest);
+        AuthResponse response = authService.registerCustomerWithOtp(request, uid, verifiedEmail);
         return ResponseEntity.ok(ApiResponse.success("Registration successful", response));
     }
 
@@ -72,7 +73,8 @@ public class AuthController {
             Authentication authentication,
             HttpServletRequest httpRequest) {
         String uid = resolveUid(authentication, httpRequest);
-        AuthResponse response = authService.registerProviderWithOtp(request, uid);
+        String verifiedEmail = resolveVerifiedEmail(httpRequest);
+        AuthResponse response = authService.registerProviderWithOtp(request, uid, verifiedEmail);
         return ResponseEntity.ok(ApiResponse.success("Provider registration successful", response));
     }
 
@@ -81,6 +83,11 @@ public class AuthController {
             return authentication.getName();
         }
         Object attr = httpRequest != null ? httpRequest.getAttribute("firebaseVerifiedUid") : null;
+        return attr instanceof String s ? s : null;
+    }
+
+    private String resolveVerifiedEmail(HttpServletRequest httpRequest) {
+        Object attr = httpRequest != null ? httpRequest.getAttribute("firebaseVerifiedEmail") : null;
         return attr instanceof String s ? s : null;
     }
 
@@ -109,8 +116,20 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public ResponseEntity<ApiResponse<UserResponse>> getCurrentUser(Authentication authentication) {
+    public ResponseEntity<ApiResponse<?>> getCurrentUser(Authentication authentication, HttpServletRequest httpRequest) {
         if (authentication == null) {
+            Object unregUid = httpRequest != null ? httpRequest.getAttribute("firebaseVerifiedUid") : null;
+            if (unregUid instanceof String uid && !uid.isBlank()) {
+                String email = resolveVerifiedEmail(httpRequest);
+                return ResponseEntity.status(403).body(ApiResponse.<Map<String, Object>>builder()
+                        .success(false)
+                        .message("PROFILE_INCOMPLETE")
+                        .data(Map.of(
+                                "code", "PROFILE_INCOMPLETE",
+                                "email", email != null ? email : ""
+                        ))
+                        .build());
+            }
             return ResponseEntity.status(401).body(ApiResponse.error("Unauthorized"));
         }
         UserResponse response = authService.getCurrentUser(authentication.getName());

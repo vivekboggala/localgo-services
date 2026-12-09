@@ -130,12 +130,12 @@ class Phase3ScalabilityTest {
         verify(presRef, times(1)).set(anyMap());
         verify(provRef, never()).update(anyMap());
 
-        // Server-side availability drops off after 90s without extra writes
+        // Server-side availability drops off after 150s default TTL without extra writes
         ProviderDoc doc = ProviderDoc.builder().id("prov-1").available(true).manualOffline(false).build();
         when(presSnap.getLong("lastActiveAt")).thenReturn(System.currentTimeMillis() - 30_000L);
         assertTrue(ps.isEffectivelyAvailable(doc));
 
-        when(presSnap.getLong("lastActiveAt")).thenReturn(System.currentTimeMillis() - 95_000L);
+        when(presSnap.getLong("lastActiveAt")).thenReturn(System.currentTimeMillis() - 155_000L);
         assertFalse(ps.isEffectivelyAvailable(doc));
     }
 

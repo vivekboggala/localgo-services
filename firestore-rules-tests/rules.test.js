@@ -3,7 +3,7 @@ const {
   assertFails,
   assertSucceeds,
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc } = require('@firebase/firestore');
+const { doc, getDoc, setDoc, Timestamp } = require('@firebase/firestore');
 const fs = require('fs');
 const path = require('path');
 const { describe, it, before, after, beforeEach } = require('node:test');
@@ -62,6 +62,44 @@ beforeEach(async () => {
         customerPhone: '+91 99999 11111',
         address: '123 Secret St',
       });
+      await setDoc(doc(db, 'bookings/booking_completed_fresh'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        status: 'COMPLETED',
+        completedAt: Timestamp.fromMillis(Date.now() - 2 * 3600 * 1000),
+      });
+      await setDoc(doc(db, 'bookings/booking_completed_fresh/private/contact'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        customerPhone: '+91 99999 11111',
+        address: '123 Secret St',
+      });
+      await setDoc(doc(db, 'bookings/booking_completed_expired'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        status: 'COMPLETED',
+        completedAt: Timestamp.fromMillis(Date.now() - 25 * 3600 * 1000),
+      });
+      await setDoc(doc(db, 'bookings/booking_completed_expired/private/contact'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        customerPhone: '+91 99999 11111',
+        address: '123 Secret St',
+      });
+      for (const st of ['CANCELLED', 'REJECTED', 'EXPIRED']) {
+        const bid = `booking_${st.toLowerCase()}`;
+        await setDoc(doc(db, `bookings/${bid}`), {
+          customerId: 'customer_123',
+          providerId: 'provider_456',
+          status: st,
+        });
+        await setDoc(doc(db, `bookings/${bid}/private/contact`), {
+          customerId: 'customer_123',
+          providerId: 'provider_456',
+          customerPhone: '+91 99999 11111',
+          address: '123 Secret St',
+        });
+      }
       await setDoc(doc(db, 'notifications/notif_1'), {
         userId: 'user_123',
         title: 'Booking Confirmed',
@@ -169,6 +207,11 @@ describe('Firestore Security Rules', () => {
       const providerDb = testEnv.authenticatedContext('provider_456').firestore();
       await assertFails(getDoc(doc(providerDb, 'bookings/booking_requested/private/contact')));
       await assertSucceeds(getDoc(doc(providerDb, 'bookings/booking_1/private/contact')));
+      await assertSucceeds(getDoc(doc(providerDb, 'bookings/booking_completed_fresh/private/contact')));
+      await assertFails(getDoc(doc(providerDb, 'bookings/booking_completed_expired/private/contact')));
+      await assertFails(getDoc(doc(providerDb, 'bookings/booking_cancelled/private/contact')));
+      await assertFails(getDoc(doc(providerDb, 'bookings/booking_rejected/private/contact')));
+      await assertFails(getDoc(doc(providerDb, 'bookings/booking_expired/private/contact')));
 
       const otherDb = testEnv.authenticatedContext('other_customer_999').firestore();
       await assertFails(getDoc(doc(otherDb, 'bookings/booking_1/private/contact')));

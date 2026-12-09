@@ -29,8 +29,15 @@ public class ProviderService {
     @Value("${app.demo.visible:false}")
     private boolean demoVisible;
 
+    @Value("${app.presence.ttl-seconds:150}")
+    private long presenceTtlSeconds = 150L;
+
     public void setDemoVisible(boolean demoVisible) {
         this.demoVisible = demoVisible;
+    }
+
+    public void setPresenceTtlSeconds(long presenceTtlSeconds) {
+        this.presenceTtlSeconds = presenceTtlSeconds;
     }
 
     /**
@@ -290,10 +297,10 @@ public class ProviderService {
         }
     }
 
-    public static final long PRESENCE_TIMEOUT_MS = 90_000L; // 90 seconds
+    public static final long PRESENCE_TIMEOUT_MS = 150_000L; // default 150 seconds
 
     /**
-     * Server-computed online status: available AND !manualOffline AND (now - lastActiveAt < 90s).
+     * Server-computed online status: available AND !manualOffline AND (now - lastActiveAt < presenceTtlSeconds).
      * Reads from provider_presence/{id} first with fallback to legacy fields on providers/{id}.
      */
     public boolean isEffectivelyAvailable(ProviderDoc doc) {
@@ -323,7 +330,8 @@ public class ProviderService {
         if (Boolean.TRUE.equals(manualOffline) || !Boolean.TRUE.equals(available)) {
             return false;
         }
-        return lastActiveAt != null && (System.currentTimeMillis() - lastActiveAt) < PRESENCE_TIMEOUT_MS;
+        long ttlMs = presenceTtlSeconds > 0 ? presenceTtlSeconds * 1000L : PRESENCE_TIMEOUT_MS;
+        return lastActiveAt != null && (System.currentTimeMillis() - lastActiveAt) < ttlMs;
     }
 
     private void writePresenceDoc(String providerId, boolean available, boolean manualOffline, long lastActiveAt) {
