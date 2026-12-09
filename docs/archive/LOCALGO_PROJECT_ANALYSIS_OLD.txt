@@ -1,0 +1,1432 @@
+================================================================================
+LOCALGO SERVICES — FULL PROJECT ANALYSIS REPORT
+Generated: 2026-11-26
+Repository: d:\Project Hail Mary
+================================================================================
+
+1. PROJECT OVERVIEW
+--------------------------------------------------------------------------------
+- What the app does:
+  LocalGo Services is a local home-service booking marketplace where customers
+  discover nearby service professionals using geolocation and map search, book
+  doorstep appointments for specific time slots, track live job progress via a
+  single-OTP arrival flow, and leave ratings/reviews after completion. Providers
+  manage their duty status (Online/Offline with active session heartbeats),
+  accept or reject requests, execute jobs step-by-step, and track realized
+  earnings, while administrators verify providers and monitor platform activity.
+
+- Users / Roles (backend/src/main/java/com/localgo/enums/Role.java):
+  1. CUSTOMER (customer-app)
+  2. PROVIDER (provider-app)
+  3. ADMIN (admin-app)
+
+- Platform & Tech Stack:
+  - Platform: Responsive Web only (3 separate Vite SPAs + legacy monolithic
+    frontend/). Native Android / iOS apps: Not implemented.
+  - Frontend: React ^18.3.1, Vite ^5.3.1, React Router DOM ^6.23.1,
+    Tailwind CSS ^3.4.4, Axios ^1.7.2, Lucide icons, react-hot-toast, and
+    Recharts (earnings/revenue charts in provider-app and admin-app).
+  - Backend: Java 21 LTS, Spring Boot 3.2.5 (Web, Security, Validation,
+    JavaMail), Lombok (backend/pom.xml).
+  - Database: Google Cloud Firestore via com.google.firebase:firebase-admin:9.3.0
+    (backend) + Firebase Web SDK ^10.12.0 real-time onSnapshot listeners
+    (frontends).
+  - Hosting / Deployment: Render (https://localgo-services-1.onrender.com/) with
+    backend/Dockerfile; Vercel (vercel.json per frontend app;
+    https://localgo-services.vercel.app and https://*.vercel.app in CorsConfig).
+  - Auth: Firebase Authentication (ID tokens verified by
+    FirebaseAuthenticationFilter.java) + custom 6-digit email OTP verification
+    and 3-step password reset via AuthController.java and EmailService.java
+    (supports Brevo API, Resend API, generic webhook, or Gmail SMTP).
+  - Maps: Leaflet ^1.9.4 + react-leaflet ^4.2.1 using OpenStreetMap raster
+    tiles (https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png) and
+    ch.hsr:geohash:1.4.0 on the backend. Google Maps / Mapbox SDKs: Not
+    implemented.
+  - Payments: Cash / UPI radio selector in BookingFlow.jsx only. Payment gateway
+    SDK / online checkout (Razorpay / Stripe / UPI intent): Not implemented.
+
+
+2. FEATURES CURRENTLY BUILT
+--------------------------------------------------------------------------------
+A. Customer App (customer-app/src/routes/AppRoutes.jsx):
+  - /                  : LandingPage.jsx — Hero/marketing landing page.
+  - /services          : ServiceListPage.jsx — Service category catalog with
+                         category pill filter and client-side text search.
+  - /login, /signup, /verify-email, /forgot-password:
+                         Email OTP signup verification and 3-step OTP password
+                         reset (Email -> Verify OTP -> New Password).
+  - /dashboard         : CustomerDashboard.jsx — Location selector (GPS or city
+                         presets), quick service categories, and live-synced
+                         nearby providers.
+  - /providers, /providers/nearby:
+                         NearbyProvidersPage.jsx — Search/filter/sort nearby
+                         providers with live availability sync (useLiveSync).
+  - /map               : MapPage.jsx — Interactive Leaflet map displaying user
+                         location and color-coded provider pins (Green = Online,
+                         Gray = Offline).
+  - /providers/:id     : ProviderDetailPage.jsx — Provider bio, starting price,
+                         live availability badge, verified badge, completed
+                         jobs count, services offered, reviews, and favorite
+                         toggle.
+  - /book/:providerId  : BookingFlow.jsx — Multi-field booking form (service,
+                         problem description, date/time, doorstep address,
+                         Cash/UPI selection).
+  - /my-bookings, /bookings:
+                         MyBookingsPage.jsx — Status-filtered customer bookings
+                         list with real-time Firestore onSnapshot updates.
+  - /bookings/:id      : BookingDetailPage.jsx — Live StatusTimeline, 4-digit
+                         Service Start OTP card, direct tel: call button (after
+                         acceptance), cancellation modal, and post-completion
+                         review modal.
+  - /notifications     : NotificationsPage.jsx — Notification list with
+                         Firestore onSnapshot listener and mark-all-read action.
+  - /profile           : ProfilePage.jsx — Account details and password change.
+
+B. Provider App (provider-app/src/routes/AppRoutes.jsx):
+  - /login, /signup, /verify-email, /forgot-password:
+                         Provider registration (ROLE_PROVIDER) and auth screens.
+  - /dashboard         : ProviderDashboard.jsx — Verification status banner,
+                         Online/Offline duty toggle (with presence heartbeat),
+                         completed jobs count, rating, pending requests count,
+                         and realized earnings summary.
+  - /requests          : ProviderRequests.jsx — Real-time incoming REQUESTED
+                         bookings via onSnapshot with Open (/jobs/:id), Accept,
+                         and Reject buttons.
+  - /jobs              : ProviderActiveJob.jsx — Active jobs queue (ACCEPTED,
+                         ON_THE_WAY, ARRIVED, IN_PROGRESS).
+  - /jobs/:id          : ProviderJobDetailPage.jsx — Step-by-step job flow
+                         (Accept/Reject -> On The Way -> Arrived -> verify
+                         customer 4-digit startOtp -> Complete Job), customer
+                         tel: call link, and doorstep details.
+  - /bookings          : ProviderBookings.jsx — Full job history with status
+                         tabs.
+  - /earnings          : ProviderEarnings.jsx — Total realized revenue
+                         (COMPLETED + PAID) and 7-day / 30-day Recharts chart.
+  - /profile           : ProviderProfile.jsx — Edit description, experience,
+                         coverage radius, area/city/address, coordinates (with
+                         GPS detection), and service pricing.
+
+C. Admin App (admin-app/src/routes/AppRoutes.jsx):
+  - /login, /forgot-password:
+                         Admin-only login (rejects non-ADMIN accounts) and
+                         password reset.
+  - /dashboard         : AdminDashboard.jsx — Platform KPIs and revenue/activity
+                         trend charts.
+  - /providers         : AdminProviders.jsx — Filter (PENDING, VERIFIED,
+                         REJECTED, ALL), inspect provider details, and Approve
+                         or Reject with mandatory rejection reason.
+  - /users             : AdminUsers.jsx — Searchable user directory table.
+  - /bookings          : AdminBookings.jsx — Platform-wide booking audit log.
+  - /reviews           : AdminReviews.jsx — Moderation view to hide/unhide
+                         reviews.
+
+D. End-to-End Working User Flows:
+  1. Email-verified signup & login (OTP -> verify -> Firebase user + Firestore
+     users/providers docs).
+  2. 3-step OTP password reset (send OTP -> verify reset OTP -> reset password
+     via Firebase Admin SDK).
+  3. Location-based discovery (GPS or city preset -> Geohash + Haversine query
+     -> list/map/detail view).
+  4. Booking & job lifecycle (REQUESTED -> transactional conflict check ->
+     ACCEPTED -> ON_THE_WAY -> ARRIVED -> 4-digit startOtp -> IN_PROGRESS ->
+     COMPLETED -> completedJobs & earnings sync).
+  5. Post-completion rating & review submission + live rating recalculation.
+  6. Admin provider verification (PENDING -> VERIFIED / REJECTED + notification).
+
+
+3. SERVICE CATEGORIES & DATA
+--------------------------------------------------------------------------------
+- Service Categories Covered (10 fixed categories seeded by DataSeeder.java):
+  1. ac-repair               — AC Repair & Service
+  2. electrician             — Electrician
+  3. plumber                 — Plumber
+  4. mobile-repair           — Mobile Repair
+  5. computer-repair         — Computer & Laptop Repair
+  6. refrigerator-repair     — Refrigerator Repair
+  7. washing-machine-repair  — Washing Machine Repair
+  8. vehicle-service         — Bike & Car Service
+  9. cleaning                — Home Cleaning
+  10. painting               — Painting & Waterproofing
+
+- Real vs. Dummy Data & Provider Storage:
+  - Storage: Stored in Firestore "services" and "providers" collections
+    ("providers" document ID matches Firebase Auth UID, storing coordinates,
+    geohash, serviceRadiusKm, verificationStatus, available, manualOffline,
+    lastSeenAt, completedJobs, rating, and ProviderServiceItem[] with
+    startingPrice in paise).
+  - Seeded Demo Data: DataSeeder.java idempotently seeds 22 demo providers
+    across Bengaluru (8), Hyderabad (2), Chennai (1), Madanapalle (5),
+    Mumbai (1), Delhi (1), and Palamaner (4), plus 1 demo admin (demo-admin-1),
+    reconciled to available: false and completedJobs: 0 on startup. Real
+    providers can also register via provider-app /signup.
+  - Client Fallback Mocks: customer-app/src/api/axios.js and
+    provider-app/src/api/axios.js still intercept GET network / >=500 errors
+    via getMockResponse (utils/mockData.js) and return static Bengaluru dummy
+    data unless skipMockFallback: true is passed.
+
+
+4. BOOKING & PAYMENT FLOW
+--------------------------------------------------------------------------------
+- Booking Creation & Steps (BookingFlow.jsx & BookingService.java):
+  1. Customer selects service category, enters description, preferred date &
+     time (HH:mm), doorstep address, and payment method (CASH or UPI).
+  2. Backend runs a Firestore transaction querying existing bookings on the same
+     providerId and scheduledDate with status in
+     [ACCEPTED, ON_THE_WAY, IN_PROGRESS], throwing 409 Conflict
+     (BookingConflictException) if time intervals overlap.
+  3. Generates a random 4-digit startOtp (1000-9999), sets paymentStatus to
+     PENDING, and creates the booking document.
+
+- Status Lifecycle (BookingService.java):
+  - REQUESTED   -> ACCEPTED or REJECTED
+  - ACCEPTED    -> ON_THE_WAY or CANCELLED
+  - ON_THE_WAY  -> ARRIVED, IN_PROGRESS, or CANCELLED
+  - ARRIVED     -> IN_PROGRESS (requires valid 4-digit startOtp) or CANCELLED
+  - IN_PROGRESS -> COMPLETED (no completion OTP; marks paymentStatus = PAID and
+                   syncs completedJobs)
+
+- Pricing Logic:
+  Uses provider startingPrice stored in paise (100 paise = 1 INR). Note: if the
+  booking request includes amount > 0, BookingService converts it to paise and
+  overwrites the provider's price (see Security Issues in Section 10). Dynamic
+  quotes, itemized billing, taxes, and platform commissions: Not implemented.
+
+- Payment Integration:
+  Not implemented. CASH vs UPI only persists a string label; BookingService
+  marks paymentStatus = PAID automatically when the provider sets status to
+  COMPLETED.
+
+- Cancellation & Refunds:
+  Customers can cancel via PUT /api/bookings/{id}/cancel and providers via
+  status update, recording cancelledBy and cancellationReason. Refund handling
+  and cancellation fee logic: Not implemented.
+
+
+5. PROVIDER SIDE
+--------------------------------------------------------------------------------
+- Registration & Verification:
+  Registers via POST /api/auth/register/provider (after email OTP verification)
+  and starts with verificationStatus = PENDING. Only VERIFIED providers appear
+  in customer discovery (ProviderService.java). Admins approve or reject via
+  admin-app.
+
+- Availability (Uber/Rapido-style Duty Model):
+  Tracked via available, manualOffline, and lastSeenAt in providers/{id}. Active
+  sessions send heartbeats to PUT /api/provider/presence and toggle duty via
+  PUT /api/provider/availability. ProviderService only marks a provider Online
+  when available == true && manualOffline != true && lastSeenAt is within
+  PRESENCE_TIMEOUT_MS = 120,000 ms (2 minutes). Logging out marks offline.
+
+- Accepting / Rejecting / Executing Jobs:
+  Incoming REQUESTED jobs appear via Firestore onSnapshot in /requests and can
+  be opened (/jobs/:id), accepted, or rejected, then stepped through
+  ON_THE_WAY -> ARRIVED -> IN_PROGRESS (4-digit startOtp verification) ->
+  COMPLETED.
+
+- Dashboard & Earnings:
+  ProviderDashboard.jsx displays live-synced completed jobs count, rating,
+  pending count, and realized earnings. ProviderEarnings.jsx sums COMPLETED +
+  PAID bookings and displays 7-day / 30-day Recharts trend charts. Payout /
+  bank withdrawal workflows: Not implemented.
+
+
+6. LOCATION & SEARCH
+--------------------------------------------------------------------------------
+- Location Handling:
+  - Browser Geolocation API (useLocation.js) with localStorage persistence and
+    fallback to DEFAULT_LOCATION (Bengaluru: 12.9716, 77.5946).
+  - Manual selection from 7 PREDEFINED_LOCATIONS in constants.js: Bengaluru
+    Central, Hyderabad Hitec City, Chennai T. Nagar, Madanapalle Town, Palamaner
+    Town, Mumbai Bandra, Delhi Connaught Place.
+  - Address geocoding / Google Places autocomplete: Not implemented.
+
+- Map Display:
+  Leaflet + OpenStreetMap raster tiles (ProviderMap.jsx).
+
+- Search, Filtering & Sorting (ProviderController.java & ProviderService.java):
+  - /api/providers/nearby executes parallel Geohash bounding-box + 8-neighbor
+    Firestore queries (GeoUtils.java), then filters via Haversine distance
+    against both customer radius (default 15 km) and each provider's own
+    serviceRadiusKm.
+  - Supports serviceId, minRating, maxPrice, available (true/false/all), and
+    sortBy (distance, rating, price), always placing Online providers first.
+  - /services filters service categories client-side by category pill and text.
+
+
+7. TRUST & SAFETY
+--------------------------------------------------------------------------------
+- Ratings & Reviews:
+  1-5 star ratings + comments per COMPLETED booking (POST /api/reviews),
+  recalculating providers/{id}.rating. Admin can toggle hidden flag on reviews.
+
+- Provider Verification:
+  Admin manual approval/rejection workflow with verificationNotes. KYC /
+  document / ID / certificate upload: Not implemented.
+
+- Arrival Security:
+  Single 4-digit startOtp displayed only to customer in BookingDetailPage.jsx
+  and verified by backend before transitioning ARRIVED -> IN_PROGRESS.
+
+- Reporting / Disputes / Support / SOS:
+  Not implemented.
+
+
+8. COMMUNICATION
+--------------------------------------------------------------------------------
+- In-App Notifications:
+  Stored in Firestore "notifications" collection, exposed via /api/notifications,
+  and subscribed via onSnapshot in NotificationsPage.jsx. (Currently only
+  triggered on admin provider verification; booking lifecycle notifications are
+  not wired — see Section 10.)
+
+- Email:
+  HTML transactional emails for signup OTP and password reset OTP via
+  EmailService.java (Brevo / Resend / webhook / Gmail SMTP).
+
+- Direct Phone Call:
+  tel: links (providerPhone for customer after acceptance; customerPhone for
+  provider).
+
+- Push Notifications (FCM): Not implemented.
+- SMS Alerts (Twilio/MSG91): Not implemented.
+- In-App Chat / Messaging: Not implemented.
+
+
+9. ADMIN / BACKEND
+--------------------------------------------------------------------------------
+- Admin Panel (admin-app, port 5175):
+  - Dashboard KPIs & analytics trends (/api/admin/dashboard,
+    /api/admin/analytics/trends)
+  - Provider verification queue & approve/reject modal (/api/admin/providers,
+    /api/admin/providers/{id}/verify)
+  - User directory (/api/admin/users)
+  - Booking audit table (/api/admin/bookings)
+  - Review moderation hide/unhide (/api/admin/reviews, /api/admin/reviews/{id}/hide)
+  - Note: Service Category CRUD mentioned in README.md is Not implemented in
+    AdminController.java.
+
+- API Structure (9 REST controllers under /api/*):
+  - /api/auth           (AuthController)
+  - /api/services       (ServiceController)
+  - /api/providers      (ProviderController — public discovery)
+  - /api/provider       (ProviderPortalController — ROLE_PROVIDER)
+  - /api/bookings       (BookingController)
+  - /api/reviews & /api/providers/{providerId}/reviews (ReviewController)
+  - /api/favorites      (FavoriteController)
+  - /api/notifications  (NotificationController)
+  - /api/admin          (AdminController — ROLE_ADMIN)
+
+- Firestore Collections:
+  - users
+  - providers
+  - services
+  - bookings
+  - reviews
+  - favorites
+  - notifications
+  - otp_verifications
+
+- Authentication Method:
+  Stateless Spring Security + FirebaseAuthenticationFilter verifying Firebase ID
+  tokens (Authorization: Bearer <token>) and reading users/{uid}.role for
+  ROLE_CUSTOMER, ROLE_PROVIDER, and ROLE_ADMIN authorities.
+
+
+10. GAPS & PROBLEMS
+--------------------------------------------------------------------------------
+A. Security Issues:
+  1. Missing authorization check in BookingService.cancelBooking(): Any
+     authenticated user who knows a bookingId can cancel anyone else's booking
+     via PUT /api/bookings/{id}/cancel.
+  2. Client-supplied booking price trusted blindly: BookingService overwrites
+     the provider's startingPrice whenever request.getAmount() > 0 is sent by
+     the client.
+  3. Permissive Firestore read rules & OTP leak vector: firestore.rules sets
+     providers/{id} to "allow read: if true;" (exposing email/phone publicly)
+     and lets both customerId and providerId read full bookings/{id} docs
+     (which contain startOtp) directly via Firebase Client SDK.
+  4. No rate limiting on OTP endpoints (/api/auth/send-otp, resend-otp,
+     forgot-password), allowing email-sending abuse.
+  5. Raw exception message disclosure in GlobalExceptionHandler (500 errors
+     return ex.getMessage()) and hardcoded fallback demo password (LocalGo@123)
+     in application.properties.
+
+B. Bugs & Incomplete Features:
+  1. Hidden reviews still appear publicly and count toward provider rating:
+     ReviewService.getProviderReviews() and recalculateProviderRating() do not
+     filter out reviews where hidden == true.
+  2. Booking notifications never trigger: NotificationService.createNotification
+     is never called anywhere; only AdminService writes notifications on
+     provider verification.
+  3. Overlap conflict query excludes ARRIVED status: BookingService checks only
+     [ACCEPTED, ON_THE_WAY, IN_PROGRESS], missing ARRIVED.
+  4. Favorites have no UI page: Backend GET /api/favorites exists and
+     ProviderCard toggles favorites, but customer-app has no /favorites page.
+  5. NotificationsPage field mismatch: NotificationDoc writes field "read", but
+     NotificationsPage.jsx checks "n.isRead" on Firestore snapshots.
+  6. Legacy/duplicate files: Old monolithic frontend/ folder remains in repo;
+     provider-app/src/services/ contains unused customer service files;
+     README.md documents Admin Service Category CRUD that does not exist.
+
+C. Performance & UX Issues:
+  1. Full-collection reads & in-memory sorting/filtering in AdminService,
+     ReviewService, and NotificationService without Firestore pagination.
+  2. Silent mock fallback in axios.js (getMockResponse) serves stale Bengaluru
+     dummy data when Render sleeps or fails instead of clearly surfacing errors.
+  3. Native blocking alert() dialogs used in BookingDetailPage.jsx.
+  4. No automated frontend unit/E2E test suites (tests exist only for backend
+     and Firestore rules) and no CI/CD workflow.
+
+
+11. FOLDER STRUCTURE
+--------------------------------------------------------------------------------
+d:\Project Hail Mary\
+├── backend\                 Java 21 / Spring Boot 3.2.5 REST API + Dockerfile
+│   └── src\main\java\com\localgo\
+│       ├── config\          CorsConfig, FirebaseConfig, SecurityConfig
+│       ├── controller\      9 REST controllers (/api/*)
+│       ├── dto\             Request & response DTOs
+│       ├── enums\           Role, BookingStatus, PaymentStatus, VerificationStatus,
+│       │                    OtpPurpose, NotificationType
+│       ├── exception\       Custom exceptions + GlobalExceptionHandler
+│       ├── model\           Firestore document models (*Doc)
+│       ├── security\        FirebaseAuthenticationFilter, JwtAuthEntryPoint
+│       ├── seed\            DataSeeder (10 services, 22 providers, 1 admin)
+│       ├── service\         Core business logic & Firestore transactions
+│       └── util\            GeoUtils (Geohash ranges + Haversine)
+├── customer-app\            Customer React/Vite SPA (port 5173, Vercel)
+├── provider-app\            Provider React/Vite SPA (port 5174, Vercel)
+├── admin-app\               Admin React/Vite SPA (port 5175, Vercel)
+├── frontend\                Legacy monolithic React app (superseded)
+├── firestore-rules-tests\   Firestore security rule tests (rules.test.js)
+├── docs\                    FIRESTORE_SCHEMA.md & project documentation
+├── scripts\                 Operational scripts/notes
+├── firestore.rules          Firestore client security rules
+├── firestore.indexes.json   Composite Firestore indexes
+└── firebase.json            Firebase emulator & Firestore config
+
+
+TOP 5 BIGGEST THINGS MISSING FOR A REAL-WORLD MARKETPLACE
+--------------------------------------------------------------------------------
+1. Real Payment & Refund Gateway (Razorpay / UPI Checkout + Invoices):
+   Collect actual online payments, support itemized inspection quotes/extra
+   charges, calculate platform commissions, and automate cancellation refunds.
+
+2. Real-Time Live Tracking & Bidirectional Communication (Chat + FCM/SMS):
+   Add booking-scoped chat, FCM push/SMS notifications for requests and status
+   changes, and live map tracking while the provider is ON_THE_WAY.
+
+3. Real KYC & Document Verification for Providers:
+   Support uploading ID/license/trade documents (e.g., via Firebase Storage) so
+   admins verify real credentials instead of text descriptions alone.
+
+4. Google Maps / Places Autocomplete & Saved Addresses:
+   Replace manual lat/lng and free-text address entry with map pin-dropping,
+   address search autocomplete, and saved customer addresses (Home/Work).
+
+5. Production Hardening & Lifecycle Fixes:
+   Wire booking notifications, exclude hidden reviews from ratings/display, stop
+   trusting client-submitted prices, enforce participant checks on booking
+   cancellations, remove silent mock fallbacks, and add OTP rate limiting.
+================================================================================
+
+
+================================================================================
+PROGRESS AUDIT: WORK DONE SINCE THE FIRST ANALYSIS
+Generated: 2026-11-26 20:24 IST
+================================================================================
+
+A. PROMPT-BY-PROMPT COMPLETION STATUS
+--------------------------------------------------------------------------------
+1. Bugs, security and cleanup (19 items)
+   - (1) cancelBooking ownership check: Done
+     Changed: backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/main/java/com/localgo/controller/BookingController.java,
+     backend/src/main/java/com/localgo/exception/ForbiddenException.java,
+     backend/src/main/java/com/localgo/exception/GlobalExceptionHandler.java,
+     backend/src/test/java/com/localgo/BookingBugsFixTest.java
+     Enforces customerId, providerId, or ADMIN check and throws HTTP 403 Forbidden.
+
+   - (2) Server-side pricing (stop trusting client amount): Done
+     Changed: backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/test/java/com/localgo/BookingBugsFixTest.java
+     Computes authoritative booking amount in integer paise inside the createBooking
+     Firestore transaction from the provider's ProviderServiceItem.startingPrice.
+
+   - (3) startOtp exposure in Firestore rules: Done
+     Changed: firestore.rules, firestore-rules-tests/rules.test.js,
+     backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/main/java/com/localgo/model/BookingDoc.java,
+     backend/src/test/java/com/localgo/BookingOtpFlowTest.java
+     Isolates startOtp into bookings/{id}/secrets/otp (customer-only read in
+     firestore.rules), nulls startOtp on bookings/{id} writes and provider API responses,
+     and keeps backend OTP verification via verify-start-otp. Rules tests prove a provider
+     cannot read bookings/{id}/secrets/otp.
+
+   - (4) providers/{id} read rules: Done
+     Changed: firestore.rules, firestore-rules-tests/rules.test.js,
+     backend/src/main/java/com/localgo/service/ProviderService.java,
+     backend/src/main/java/com/localgo/model/ProviderDoc.java
+     Restricts public providers/{id} reads with hasNoSensitiveProviderFields() (denying
+     docs containing email/phone), moves private contact details to provider_private/{id}
+     (client read/write false), and strips email/phone from public listings.
+
+   - (5) OTP rate limiting (per IP & email + UI countdown): Done
+     Changed: backend/pom.xml (Bucket4j dependency),
+     backend/src/main/java/com/localgo/service/AuthRateLimiterService.java,
+     backend/src/main/java/com/localgo/exception/RateLimitExceededException.java,
+     backend/src/main/java/com/localgo/controller/AuthController.java,
+     backend/src/main/java/com/localgo/exception/GlobalExceptionHandler.java,
+     backend/src/test/java/com/localgo/SecurityHardeningTest.java,
+     customer-app & provider-app (VerifyEmailPage.jsx, ForgotPasswordPage.jsx),
+     admin-app (ForgotPasswordPage.jsx)
+     Applies Bucket4j rate limits returning HTTP 429 on send-otp, resend-otp,
+     forgot-password, and verify-otp, paired with resend cooldown timers in UIs.
+
+   - (6) GlobalExceptionHandler hardening: Done
+     Changed: backend/src/main/java/com/localgo/exception/GlobalExceptionHandler.java,
+     backend/src/test/java/com/localgo/SecurityHardeningTest.java
+     Logs unhandled exceptions server-side and returns a generic HTTP 500 JSON message
+     without leaking stack traces or internal details, plus explicit 403/429 handlers.
+
+   - (7) Hardcoded password removal: Done
+     Changed: backend/src/main/resources/application.properties,
+     backend/src/main/java/com/localgo/seed/DataSeeder.java,
+     backend/src/test/java/com/localgo/DataSeederTest.java, README.md
+     Replaced hardcoded default demo password with ${DEMO_PROVIDER_PASSWORD:} (empty
+     default); DataSeeder skips Firebase Auth account credential seeding when unset.
+
+   - (8) Hidden reviews filter: Done
+     Changed: backend/src/main/java/com/localgo/service/ReviewService.java,
+     backend/src/main/java/com/localgo/controller/ReviewController.java,
+     backend/src/main/java/com/localgo/service/AdminService.java,
+     backend/src/main/java/com/localgo/controller/AdminController.java,
+     backend/src/test/java/com/localgo/BookingBugsFixTest.java,
+     customer-app/src/services/reviewService.js
+     Excludes hidden reviews from customer provider queries and rating recalculation.
+
+   - (9) Booking notifications: Done
+     Changed: backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/main/java/com/localgo/service/NotificationService.java,
+     backend/src/main/java/com/localgo/enums/NotificationType.java
+     Emits notifications across booking creation, accept, reject, on-the-way, arrived,
+     OTP start, completion, cancellation, cash payment confirmation, and expiry.
+
+   - (10) ARRIVED in booking conflict query: Done
+     Changed: backend/src/main/java/com/localgo/service/BookingService.java
+     Transactional conflict query includes List.of("ACCEPTED", "ON_THE_WAY",
+     "ARRIVED", "IN_PROGRESS").
+
+   - (11) isRead vs read mismatch: Done
+     Changed: backend/src/main/java/com/localgo/model/NotificationDoc.java,
+     backend/src/main/java/com/localgo/dto/response/NotificationResponse.java,
+     backend/src/main/java/com/localgo/controller/NotificationController.java,
+     backend/src/main/java/com/localgo/service/NotificationService.java,
+     customer-app/src/pages/customer/NotificationsPage.jsx,
+     provider-app/src/layouts/ProviderLayout.jsx
+     Standardized backend schema/response on read with n?.read ?? n?.isRead UI handling.
+
+   - (12) Favorites page: Done
+     Changed: customer-app/src/pages/customer/FavoritesPage.jsx,
+     customer-app/src/routes/AppRoutes.jsx,
+     customer-app/src/components/common/Navbar.jsx,
+     customer-app/src/components/common/BottomNavigation.jsx
+     Added dedicated /favorites route and navigation entry.
+
+   - (13) Auto-expire stale REQUESTED bookings: Done
+     Changed: backend/src/main/java/com/localgo/LocalGoApplication.java (@EnableScheduling),
+     backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/main/java/com/localgo/enums/BookingStatus.java (EXPIRED),
+     backend/src/main/java/com/localgo/enums/NotificationType.java (BOOKING_EXPIRED),
+     backend/src/test/java/com/localgo/BookingBugsFixTest.java
+     Runs every 60s via @Scheduled(fixedDelay = 60_000L) to expire REQUESTED bookings
+     older than 10 minutes and notify customers.
+
+   - (14) Cash / paid logic: Done
+     Changed: backend/src/main/java/com/localgo/service/BookingService.java,
+     backend/src/main/java/com/localgo/controller/ProviderPortalController.java,
+     backend/src/main/java/com/localgo/enums/NotificationType.java,
+     backend/src/test/java/com/localgo/BookingBugsFixTest.java,
+     provider-app/src/services/providerPortalService.js,
+     provider-app/src/pages/provider/ProviderJobDetailPage.jsx,
+     customer-app/src/pages/customer/BookingDetailPage.jsx
+     Stops auto-marking CASH/UPI as PAID upon completion and adds confirmCashReceived.
+
+   - (15) Mock fallback removal: Done
+     Changed: deleted customer-app/src/utils/mockData.js and
+     provider-app/src/utils/mockData.js; updated api/axios.js in all 3 apps;
+     added ServerWakeBanner.jsx and mounted it in App.jsx across all 3 apps.
+
+   - (16) alert() / confirm() / prompt() replacement: Done
+     Changed: added ConfirmModal.jsx and ui/ConfirmDialog.jsx; 0 remaining calls to
+     alert(, confirm(, or prompt( across customer-app/src, provider-app/src, admin-app/src.
+
+   - (17) Pagination: Done
+     Changed: AdminService.java, AdminController.java, ReviewService.java,
+     ReviewController.java, NotificationService.java, NotificationController.java;
+     admin-app/src/components/common/PaginationBar.jsx,
+     admin-app/src/services/adminService.js, and AdminProviders.jsx, AdminUsers.jsx,
+     AdminBookings.jsx, AdminReviews.jsx; customer-app NotificationsPage.jsx.
+
+   - (18) Legacy frontend/ cleanup: Done (uncommitted in working tree)
+     Changed: deleted all 83 files under frontend/, removed unused customer services
+     from provider-app/src/services/, and updated root README.md. (HEAD still retains
+     frontend/ until committed.)
+
+   - (19) GitHub Actions CI: Done (uncommitted)
+     Created: .github/workflows/ci.yml (backend mvn test, Firestore rules tests under
+     emulator, and matrix npm run build for customer-app, provider-app, admin-app).
+
+2. Shared design system (tokens, shared components, /design-preview route): Done
+   Changed/Created in customer-app, provider-app, and admin-app:
+   tailwind.config.js, src/index.css, index.html, src/pages/DesignPreviewPage.jsx,
+   src/routes/AppRoutes.jsx, and 26 files per app in src/components/ui/
+   (Avatar, Badge, BottomNav, BottomSheet, Button, Card, Chip, ConfirmDialog,
+   EmptyState, ErrorState, IconButton, Input, Logo, Modal, OtpInput, PageHeader,
+   PasswordInput, RatingStars, Select, Sidebar, Skeleton, Stepper, Tabs, Toast,
+   Toggle, index.js).
+   Note: provider-app/tailwind.config.js enables darkMode: 'class'; customer-app and
+   admin-app do not set darkMode: 'class'.
+
+3. Customer app UI redesign (all 14 pages): Done
+   Changed/Created: App.jsx, CustomerLayout.jsx, MainLayout.jsx, Navbar.jsx,
+   BottomNavigation.jsx, Footer.jsx, AuthSplitLayout.jsx, LocationContext.jsx,
+   LocationSheet.jsx, LocationSelector.jsx, BookingCard.jsx, ProviderCard.jsx,
+   ServiceCard.jsx, StatusTimeline.jsx, ProviderMap.jsx, ChangePasswordCard.jsx,
+   ErrorBoundary.jsx, ErrorPage.jsx, NotFoundPage.jsx, and all 14 pages:
+   LandingPage, LoginPage, SignupPage, VerifyEmailPage, ForgotPasswordPage,
+   ServiceListPage, CustomerDashboard, NearbyProvidersPage, MapPage,
+   ProviderDetailPage, BookingFlow, MyBookingsPage, BookingDetailPage,
+   NotificationsPage, FavoritesPage, ProfilePage.
+   Minor leftover: customer-app/src/components/common/ConfirmModal.jsx and
+   LoadingSkeleton.jsx remain unreferenced in src/.
+
+4. Provider app UI redesign (dark default, light/dark toggle, all provider pages): Done
+   Changed/Created: ThemeContext.jsx, ProviderLayout.jsx, AuthSplitLayout.jsx, App.jsx,
+   ChangePasswordCard.jsx, OtpInput.jsx, ProtectedRoute.jsx, ProviderMap.jsx,
+   RequestCard.jsx, useProviderPresence.js, ErrorBoundary.jsx, ErrorPage.jsx,
+   NotFoundPage.jsx, and all provider/auth pages: LoginPage, SignupPage,
+   VerifyEmailPage, ForgotPasswordPage, ProviderDashboard, ProviderRequests,
+   ProviderActiveJob, ProviderJobDetailPage, ProviderBookings, ProviderEarnings,
+   ProviderProfile.
+   Minor leftover: BottomNavigation.jsx, ConfirmModal.jsx, LoadingSkeleton.jsx in
+   provider-app/src/components/common/, Provider ActiveJobCard.jsx, and MainLayout.jsx
+   remain unreferenced in src/.
+
+5. Admin app UI redesign: Not done
+   Only Step 1 design tokens (admin-app/tailwind.config.js, src/index.css, index.html),
+   src/components/ui/ (26 files), and /design-preview (DesignPreviewPage.jsx) were added.
+   None of the live admin pages (LoginPage, ForgotPasswordPage, AdminDashboard,
+   AdminProviders, AdminUsers, AdminBookings, AdminReviews), AdminLayout.jsx, or App.jsx
+   toaster were redesigned; they still use the earlier slate/blue admin UI and import
+   zero components from src/components/ui/.
+
+
+B. FILES CHANGED
+--------------------------------------------------------------------------------
+Git Status & Diff Stat Summary (uncommitted on branch main vs HEAD 2ddd4d1):
+- Branch: main (Your branch is up to date with 'origin/main')
+- Tracked diff stat: 199 files changed, 10,791 insertions(+), 19,018 deletions(-)
+- Staging status: ALL modified, deleted, and untracked changes are uncommitted
+  ("no changes added to commit").
+
+Grouped File Inventory:
+1. customer-app
+   - Created (untracked): package-lock.json, src/components/auth/AuthSplitLayout.jsx,
+     src/components/common/ConfirmModal.jsx, src/components/common/ErrorBoundary.jsx,
+     src/components/common/ServerWakeBanner.jsx, src/components/customer/LocationSheet.jsx,
+     src/components/ui/* (26 files: Avatar, Badge, BottomNav, BottomSheet, Button, Card,
+     Chip, ConfirmDialog, EmptyState, ErrorState, IconButton, Input, Logo, Modal,
+     OtpInput, PageHeader, PasswordInput, RatingStars, Select, Sidebar, Skeleton,
+     Stepper, Tabs, Toast, Toggle, index.js), src/context/LocationContext.jsx,
+     src/pages/DesignPreviewPage.jsx, src/pages/ErrorPage.jsx,
+     src/pages/NotFoundPage.jsx, src/pages/customer/FavoritesPage.jsx
+   - Modified: index.html, tailwind.config.js, src/App.jsx, src/index.css,
+     src/api/axios.js, src/routes/AppRoutes.jsx, src/services/reviewService.js,
+     src/utils/helpers.js, src/hooks/useLocation.js, src/layouts/CustomerLayout.jsx,
+     src/layouts/MainLayout.jsx, src/components/auth/ChangePasswordCard.jsx,
+     src/components/common/BottomNavigation.jsx, src/components/common/Footer.jsx,
+     src/components/common/Navbar.jsx, src/components/common/OtpInput.jsx,
+     src/components/common/ProtectedRoute.jsx, src/components/customer/BookingCard.jsx,
+     src/components/customer/LocationSelector.jsx, src/components/customer/ProviderCard.jsx,
+     src/components/customer/ServiceCard.jsx, src/components/customer/StatusTimeline.jsx,
+     src/components/map/ProviderMap.jsx, src/pages/LandingPage.jsx,
+     src/pages/LoginPage.jsx, src/pages/SignupPage.jsx,
+     src/pages/auth/ForgotPasswordPage.jsx, src/pages/auth/VerifyEmailPage.jsx,
+     src/pages/customer/BookingDetailPage.jsx, src/pages/customer/BookingFlow.jsx,
+     src/pages/customer/CustomerDashboard.jsx, src/pages/customer/MapPage.jsx,
+     src/pages/customer/MyBookingsPage.jsx, src/pages/customer/NearbyProvidersPage.jsx,
+     src/pages/customer/NotificationsPage.jsx, src/pages/customer/ProfilePage.jsx,
+     src/pages/customer/ProviderDetailPage.jsx, src/pages/customer/ServiceListPage.jsx
+   - Deleted: src/utils/mockData.js
+
+2. provider-app
+   - Created (untracked): package-lock.json, src/components/auth/AuthSplitLayout.jsx,
+     src/components/common/ConfirmModal.jsx, src/components/common/ErrorBoundary.jsx,
+     src/components/common/ServerWakeBanner.jsx, src/components/ui/* (same 26 files),
+     src/context/ThemeContext.jsx, src/pages/DesignPreviewPage.jsx,
+     src/pages/ErrorPage.jsx, src/pages/NotFoundPage.jsx
+   - Modified: index.html, tailwind.config.js, src/App.jsx, src/index.css,
+     src/api/axios.js, src/routes/AppRoutes.jsx, src/services/providerPortalService.js,
+     src/utils/helpers.js, src/hooks/useProviderPresence.js,
+     src/layouts/ProviderLayout.jsx, src/components/auth/ChangePasswordCard.jsx,
+     src/components/common/OtpInput.jsx, src/components/common/ProtectedRoute.jsx,
+     src/components/map/ProviderMap.jsx, src/components/provider/RequestCard.jsx,
+     src/pages/LoginPage.jsx, src/pages/SignupPage.jsx,
+     src/pages/auth/ForgotPasswordPage.jsx, src/pages/auth/VerifyEmailPage.jsx,
+     src/pages/provider/ProviderActiveJob.jsx, src/pages/provider/ProviderBookings.jsx,
+     src/pages/provider/ProviderDashboard.jsx, src/pages/provider/ProviderEarnings.jsx,
+     src/pages/provider/ProviderJobDetailPage.jsx, src/pages/provider/ProviderProfile.jsx,
+     src/pages/provider/ProviderRequests.jsx
+   - Deleted: src/services/bookingService.js, src/services/favoriteService.js,
+     src/services/providerService.js, src/services/reviewService.js,
+     src/services/serviceService.js, src/utils/mockData.js
+
+3. admin-app
+   - Created (untracked): src/components/common/ConfirmModal.jsx,
+     src/components/common/PaginationBar.jsx, src/components/common/ServerWakeBanner.jsx,
+     src/components/ui/* (same 26 files), src/pages/DesignPreviewPage.jsx
+   - Modified: index.html, tailwind.config.js, src/App.jsx, src/index.css,
+     src/api/axios.js, src/components/common/OtpInput.jsx,
+     src/pages/admin/AdminBookings.jsx, src/pages/admin/AdminProviders.jsx,
+     src/pages/admin/AdminReviews.jsx, src/pages/admin/AdminUsers.jsx,
+     src/pages/auth/ForgotPasswordPage.jsx, src/routes/AppRoutes.jsx,
+     src/services/adminService.js
+   - Deleted: none
+
+4. backend
+   - Created (untracked):
+     src/main/java/com/localgo/exception/ForbiddenException.java,
+     src/main/java/com/localgo/exception/RateLimitExceededException.java,
+     src/main/java/com/localgo/service/AuthRateLimiterService.java,
+     src/test/java/com/localgo/BookingBugsFixTest.java,
+     src/test/java/com/localgo/SecurityHardeningTest.java
+   - Modified: pom.xml, src/main/resources/application.properties,
+     src/main/java/com/localgo/LocalGoApplication.java,
+     src/main/java/com/localgo/controller/AdminController.java,
+     src/main/java/com/localgo/controller/AuthController.java,
+     src/main/java/com/localgo/controller/BookingController.java,
+     src/main/java/com/localgo/controller/NotificationController.java,
+     src/main/java/com/localgo/controller/ProviderPortalController.java,
+     src/main/java/com/localgo/controller/ReviewController.java,
+     src/main/java/com/localgo/dto/response/NotificationResponse.java,
+     src/main/java/com/localgo/enums/BookingStatus.java,
+     src/main/java/com/localgo/enums/NotificationType.java,
+     src/main/java/com/localgo/exception/GlobalExceptionHandler.java,
+     src/main/java/com/localgo/model/BookingDoc.java,
+     src/main/java/com/localgo/model/NotificationDoc.java,
+     src/main/java/com/localgo/model/ProviderDoc.java,
+     src/main/java/com/localgo/seed/DataSeeder.java,
+     src/main/java/com/localgo/service/AdminService.java,
+     src/main/java/com/localgo/service/AuthService.java,
+     src/main/java/com/localgo/service/BookingService.java,
+     src/main/java/com/localgo/service/NotificationService.java,
+     src/main/java/com/localgo/service/ProviderDashboardService.java,
+     src/main/java/com/localgo/service/ProviderService.java,
+     src/main/java/com/localgo/service/ReviewService.java,
+     src/test/java/com/localgo/BookingOtpFlowTest.java,
+     src/test/java/com/localgo/DataSeederTest.java,
+     src/test/java/com/localgo/FirebaseTest.java,
+     src/test/java/com/localgo/LocalGoApplicationTests.java,
+     src/test/java/com/localgo/SystemVerificationTest.java
+   - Deleted: none
+
+5. firestore rules
+   - Modified: firestore.rules, firestore-rules-tests/rules.test.js
+
+6. root
+   - Created (untracked): .github/workflows/ci.yml, LOCALGO_PROJECT_ANALYSIS.txt
+   - Modified: README.md
+   - Deleted: frontend/ (all 83 tracked files: config, package.json, package-lock.json,
+     layouts, components, context, hooks, pages, services, utils)
+
+
+C. UI DIRECTION ACTUALLY IMPLEMENTED
+--------------------------------------------------------------------------------
+1. Design Tokens & Visual Language Applied
+   - Palette in tailwind.config.js (all 3 apps): brand.yellow (#FFC700),
+     brand.yellowHover (#E6B300), brand.yellowSoft (#FFF8D6), brand.ink (#0B0B0F),
+     brand.white (#FFFFFF); neutrals gray-50 (#F7F7F8), gray-100 (#EEEEF0),
+     gray-200 (#E0E0E4), gray-400 (#9A9AA5), gray-600 (#5B5B66), gray-900 (#17171C);
+     semantic status colors (success #12B76A, warning #F79009, danger #F04438,
+     info #2E90FA) and booking status colors (REQUESTED amber, ACCEPTED blue,
+     ON_THE_WAY indigo, ARRIVED purple, IN_PROGRESS teal, COMPLETED green,
+     CANCELLED/REJECTED/EXPIRED red).
+   - Typography & geometry in index.html / index.css / tailwind.config.js: Plus Jakarta
+     Sans + Inter loaded from Google Fonts, custom scale (ds-12 through ds-40),
+     rounded-card (12px), rounded-sheet (16px), rounded-pill (999px), architectural
+     subtle grid patterns (.bg-grid-pattern / .bg-dark-grid-pattern), >=48px touch
+     targets across buttons/inputs.
+
+2. customer-app (Hybrid: Responsive Website Shells + Mobile-First Workflow Sheets)
+   - Global navigation: sticky top Navbar (max-w-7xl) with logo, location chip
+     opening LocationSheet, desktop horizontal nav links (hidden md:flex), bell, and
+     profile dropdown; paired with a fixed 5-tab BottomNav hidden at md: and above.
+   - Pages with full desktop multi-column / wide website layout (max-w-7xl):
+     LandingPage (12-col desktop hero grid, 10-col category strip on lg, 3-col step
+     and review grids), ServiceListPage, CustomerDashboard, NearbyProvidersPage,
+     MyBookingsPage, FavoritesPage.
+   - Auth pages (LoginPage, SignupPage, VerifyEmailPage, ForgotPasswordPage): use
+     AuthSplitLayout — desktop 12-col split (dark brand panel lg:col-span-5 + centered
+     max-w-md form column lg:col-span-7), collapsing to single-column mobile form.
+   - Map screen (MapPage): full-viewport map canvas with floating search/GPS controls
+     and a draggable/expandable bottom sheet card.
+   - Pages constrained to narrow centered mobile/tablet columns even on desktop:
+     BookingFlow (max-w-2xl), BookingDetailPage (max-w-3xl), NotificationsPage
+     (max-w-3xl), ProfilePage (max-w-3xl), ProviderDetailPage (max-w-4xl).
+
+3. provider-app (Mobile-First Driver/Partner App Style, Dark Default)
+   - Theme & dark mode: provider-app/tailwind.config.js sets darkMode: 'class';
+     ThemeContext defaults to 'dark' (#0B0B0F ink background, #17171C surfaces,
+     white text, #FFC700 yellow CTAs, #12B76A green Online pill toggle) with a
+     light/dark switcher in ProviderProfile.
+   - Shell: ProviderLayout uses a max-w-7xl top bar with desktop pill nav
+     (hidden md:flex), persistent Online/Offline toggle, and bell notification sheet,
+     plus a mobile-only 5-tab BottomNav (md:hidden). Auth uses desktop AuthSplitLayout.
+   - Content layout: almost all workspace screens stay intentionally mobile-app-styled
+     and narrow even on desktop viewports: ProviderRequests, ProviderActiveJob,
+     ProviderJobDetailPage, and ProviderProfile all center inside max-w-3xl;
+     ProviderBookings and ProviderEarnings center inside max-w-4xl; ProviderDashboard
+     centers inside max-w-5xl with responsive internal grids.
+
+4. admin-app (Unchanged Desktop Console Layout + Unused Preview Tokens)
+   - AdminLayout uses a desktop-first fixed left sidebar (w-64 bg-slate-900 hidden
+     lg:flex) and max-w-7xl main content area with KPI cards and data tables.
+   - All live Admin pages still render the old slate/blue theme; the new yellow/ink UI
+     components are only rendered on /design-preview.
+
+
+D. WHY I CAN'T SEE THE UI CHANGES
+--------------------------------------------------------------------------------
+1. Git
+   - ALL changes are uncommitted and unpushed. On branch main, git status reports 199
+     modified/deleted tracked files and untracked additions (ui/ components,
+     DesignPreviewPage, FavoritesPage, backend hardening, .github/), with "no changes
+     added to commit". Local HEAD (2ddd4d1) still equals origin/main.
+
+2. Deployment
+   - Live Vercel and Render deployments track GitHub origin/main (commit 2ddd4d1), so
+     neither frontend nor backend has rebuilt with any of the UI redesign or security
+     updates.
+   - There is no root vercel.json or render.yaml in the repository. Each app contains
+     only an SPA catch-all rewrite in its own vercel.json, so each Vercel project relies
+     on its project Root Directory setting (customer-app, provider-app, admin-app) and
+     origin/main still contains legacy frontend/ at commit 2ddd4d1.
+
+3. Local dev
+   - No local dev/preview or backend servers are running. Checking ports 5173, 5174,
+     5175, 4173, and 8080 showed zero active listeners.
+
+4. Entry points
+   - customer-app and provider-app both wire their redesigned pages and layouts directly
+     through src/App.jsx and src/routes/AppRoutes.jsx.
+   - admin-app does NOT route any redesigned admin pages yet: / and /dashboard still
+     render the original AdminLayout and slate/blue pages, while /design-preview is the
+     only route rendering components from src/components/ui/.
+
+5. Styling
+   - Tailwind configuration (tailwind.config.js), PostCSS (postcss.config.js), Google
+     Fonts (index.html), and src/index.css compile properly in all 3 apps (verified via
+     fresh production builds). Note that provider-app uses darkMode: 'class' via
+     ThemeContext while customer-app and admin-app omit darkMode: 'class'.
+
+6. Environment
+   - customer-app/.env and provider-app/.env both configure
+     VITE_API_BASE_URL=https://localgo-services-1.onrender.com/, and admin-app (which
+     has no .env or .env.example) falls back to the same Render URL in src/api/axios.js.
+   - Because of this, even when running Vite locally, all 3 apps send API requests to
+     the un-updated Render backend (from 2ddd4d1) rather than localhost:8080, so new
+     backend endpoints/fixes (such as server-side pricing, OTP secret isolation, rate
+     limiting, and cash payment confirmation) are NOT live until pushed and redeployed
+     or overridden locally with VITE_API_BASE_URL=http://localhost:8080/.
+
+
+E. BLOCKERS AND ERRORS
+--------------------------------------------------------------------------------
+1. Firestore Security Rules Tests Fail Under Default Windows PATH (Java 17 vs Java 21)
+   - Command: cd firestore-rules-tests && firebase emulators:exec --only firestore "npm test"
+   - Result on default PATH: Exited 1 immediately with:
+     "Error: firebase-tools no longer supports Java version before 21."
+     Cause: default PATH resolves java to C:\Program Files\Java\jdk-17 (17.0.12),
+     even though JAVA_HOME points to C:\Program Files\Java\jdk-21\ (21.0.6).
+   - Result when C:\Program Files\Java\jdk-21\bin is prepended to PATH:
+     42 tests across 6 suites passed (pass 42, fail 0, skipped 0).
+
+2. Backend Maven Test Suite (mvn -B test)
+   - Fresh run result: 29 tests run, 0 failures, 0 errors, 0 skipped (BUILD SUCCESS
+     in 1m 17s on JDK 21.0.6).
+   - Non-fatal test log messages appear in intentionally triggered negative/mock test
+     cases (e.g., BookingService sync warning on mocked null collection query,
+     EmailServiceTest HTML redirect error test, SecurityHardeningTest rate-limit/500
+     log assertions).
+
+3. Frontend Production Builds (npm run build)
+   - customer-app: built cleanly in 13.27s (2,367 modules; JS bundle 1,089.61 kB).
+   - provider-app: built cleanly in 23.14s (2,963 modules; JS bundle 1,463.46 kB).
+   - admin-app: built cleanly in 8.62s (2,291 modules; JS bundle 604.47 kB).
+   - Non-fatal warning on all 3: Vite chunk size > 500 kB after minification (no code
+     splitting configured).
+
+4. Unfinished / Cleanup Items Blocking Full Consistency
+   - admin-app UI redesign is incomplete (only /design-preview uses the new UI kit).
+   - 199 tracked file edits/deletions + untracked files remain uncommitted locally.
+   - Unused legacy component files remain in customer-app/src/components/common/
+     (ConfirmModal.jsx, LoadingSkeleton.jsx) and provider-app/src/
+     (BottomNavigation.jsx, ConfirmModal.jsx, LoadingSkeleton.jsx, ActiveJobCard.jsx,
+     MainLayout.jsx).
+   - provider-app/.env.example still shows placeholder https://your-backend-app.onrender.com,
+     and admin-app has no .env.example.
+
+
+F. EXACT NEXT STEPS TO SEE THE CHANGES
+--------------------------------------------------------------------------------
+1. Review and commit/push all local changes to GitHub (triggers CI & Render/Vercel builds)
+   PowerShell (from d:\Project Hail Mary):
+     git status
+     git add -A
+     git commit -m "Apply security hardening, cleanup, and LocalGo UI redesign (customer/provider)"
+     git push origin main
+
+2. Run full verification locally (with JDK 21 on PATH for Firestore emulator)
+   PowerShell (from d:\Project Hail Mary):
+     # Backend tests (29 tests)
+     cd backend; mvn -B test; cd ..
+
+     # Firestore security rules tests (42 tests; requires JDK 21 first on PATH and port 8080 free)
+     $env:Path = "C:\Program Files\Java\jdk-21\bin;" + $env:Path
+     cd firestore-rules-tests; npm install; firebase emulators:exec --only firestore "npm test"; cd ..
+
+     # Frontend dependency install & builds
+     cd customer-app; npm install; npm run build; cd ..
+     cd provider-app; npm install; npm run build; cd ..
+     cd admin-app; npm install; npm run build; cd ..
+
+3. Preview the new UI locally right now (Open separate PowerShell terminals)
+   Option A — Point frontends at a local backend (so new backend fixes are active too):
+     # Terminal 1 (Backend on :8080 — ensure Firestore emulator on :8080 is stopped first)
+     cd "d:\Project Hail Mary\backend"
+     mvn spring-boot:run
+
+     # Terminal 2 (Customer app on http://localhost:5173)
+     cd "d:\Project Hail Mary\customer-app"
+     $env:VITE_API_BASE_URL = "http://localhost:8080/"
+     npm run dev
+
+     # Terminal 3 (Provider app on http://localhost:5174)
+     cd "d:\Project Hail Mary\provider-app"
+     $env:VITE_API_BASE_URL = "http://localhost:8080/"
+     npm run dev
+
+     # Terminal 4 (Admin app on http://localhost:5175 — visit /design-preview for new UI kit)
+     cd "d:\Project Hail Mary\admin-app"
+     $env:VITE_API_BASE_URL = "http://localhost:8080/"
+     npm run dev
+
+   Option B — Quick UI-only dev servers against current Render backend:
+     cd "d:\Project Hail Mary\customer-app"; npm run dev   # http://localhost:5173
+     cd "d:\Project Hail Mary\provider-app"; npm run dev   # http://localhost:5174
+     cd "d:\Project Hail Mary\admin-app"; npm run dev      # http://localhost:5175
+
+4. Deploy updated Firestore rules & trigger live Render + Vercel updates
+   PowerShell (from d:\Project Hail Mary):
+     # Deploy updated firestore.rules (startOtp subcollection + provider_private isolation)
+     firebase deploy --only firestore:rules
+
+   Then verify:
+     - GitHub Actions workflow (.github/workflows/ci.yml) passes on origin/main.
+     - Render service redeploys backend from main and exposes the new endpoints/fixes.
+     - Vercel rebuilds all 3 projects (ensure each Vercel project Root Directory points
+       to customer-app, provider-app, and admin-app respectively, and set
+       VITE_API_BASE_URL if needed).
+     - Complete the admin-app redesign on top of src/components/ui/ as a follow-up task.
+
+Appended Section Word Count: 2511 words
+================================================================================
+
+
+================================================================================
+WEBSITE UI REDESIGN REPORT (BRANCH: ui-website-redesign)
+Generated: 2026-11-26 21:24:14 +05:30
+================================================================================
+
+(a) BRANCH & COMMITS ON origin/ui-website-redesign
+--------------------------------------------------------------------------------
+- Branch: `ui-website-redesign` (pushed to `origin/ui-website-redesign`; `main` was NOT modified or merged).
+- Commits created (chronological oldest -> newest prior to adding this report):
+  1. `6078a57` backend: security hardening, pricing, OTP isolation, rate limiting, notifications, auto-expire
+  2. `1771fe1` chore: remove legacy frontend, add CI workflow, update README
+  3. `56f28d8` ui: shared design system and /design-preview in all apps
+  4. `c742f7a` ui: customer-app and provider-app mobile-first redesign
+  5. `beb479f` admin-app: pagination and cleanup
+  6. `21b9325` ui: convert customer-app to full desktop website layouts
+  7. `7cc4ff1` ui: convert provider-app to SaaS partner dashboard
+  8. `8dfeb07` ui: complete admin-app website console redesign
+  9. `1fe94bb` chore: remove unused legacy components, add route code-splitting and local dev docs
+ 10. `21ba6f2` ui: fix responsive browser findings and archive verified screenshots
+ 11. `1a2469d` chore: add idempotent booking startOtp secrets migration script
+
+(b) REDESIGN SUMMARY ACROSS ALL THREE APPS
+--------------------------------------------------------------------------------
+- `customer-app` (Phase 1):
+  - Converted from centered narrow mobile layouts to responsive full-width desktop website layouts (`max-w-7xl px-4 sm:px-6 lg:px-8`) while retaining bottom-nav (`lg:hidden`) & bottom sheets below `1024px`/`768px`.
+  - Updated `BottomSheet.jsx` (centered modal/side drawer at `lg+`), `Navbar.jsx` (desktop mega Services dropdown + XL search + profile dropdown + compact mobile location chip), 4-column `Footer.jsx`, and all pages (`LandingPage`, `ServiceListPage`, `CustomerDashboard`, `NearbyProvidersPage`, `MapPage`, `ProviderDetailPage`, `BookingFlow`, `MyBookingsPage`, `BookingDetailPage`, `NotificationsPage`, `FavoritesPage`, `ProfilePage`).
+- `provider-app` (Phase 2):
+  - Rebuilt `ProviderLayout.jsx` into a desktop SaaS Partner sidebar (`240px` fixed on `lg+` with persistent GO ONLINE / OFFLINE status card) + top header bar + `BottomNav` below `lg`.
+  - Updated all partner screens (`ProviderDashboard` 4 KPIs + 7d/30d chart toggle + recent jobs table, `ProviderRequests` 2-3 col grid, `ProviderActiveJob` master-detail split, `ProviderJobDetailPage`, `ProviderBookings` sortable/searchable table, `ProviderEarnings`, `ProviderProfile` 6-tab sub-nav with service radius slider, `SignupPage` 2-col onboarding form).
+- `admin-app` (Phase 3):
+  - Rebuilt entire `admin-app` console with LocalGo Yellow `#FFC700` & Ink `#0B0B0F` tokens (`AdminLayout` collapsible dark sidebar, breadcrumbs, search, pending alerts bell, avatar menu), dark gradient `LoginPage` & `ForgotPasswordPage`, dedicated `NotFoundPage` / `ForbiddenPage` / `ErrorPage` + `ErrorBoundary`, and full desktop ops pages (`AdminDashboard` w/ Recharts Area/Donut/Bar/Line charts, `AdminProviders` approve/reject modal & KYC drawer, `AdminUsers`, `AdminBookings`, `AdminReviews` hide/restore + Undo toast).
+
+(c) CLEANUP, CODE-SPLITTING & DOCS (PHASE 4)
+--------------------------------------------------------------------------------
+- Removed 18 confirmed zero-import legacy files across `customer-app`, `provider-app`, and `admin-app` (`ConfirmModal`, old `OtpInput`, old `LoadingSkeleton`, `EmptyState`, `RatingStars`, `StatusTimeline`, `ActiveJobCard`, unused `provider-app/src/layouts/MainLayout.jsx`, `Navbar.jsx`, `Footer.jsx`, `BottomNavigation.jsx`).
+- Configured route-level `React.lazy` + `Suspense` fallbacks in all three `AppRoutes.jsx` files and Rollup `manualChunks` (`react`, `firebase`, `maps`, `charts`, `icons`) in all three `vite.config.js` files. Every JS chunk across all 3 apps is now strictly under `500 kB`.
+- Added `admin-app/.env.example`, standardized `provider-app/.env.example`, and added the `Local development` guide in `README.md` covering JDK 21 `PATH` ordering, the `:8080` port collision between Spring Boot and Firestore emulator, and Vite dev ports `5173`/`5174`/`5175`.
+
+(d) BUILD & AUTOMATED TEST RESULTS (AFTER FINAL EDITS)
+--------------------------------------------------------------------------------
+- `customer-app` (`npm run build`): PASS (`2368 modules`, `0` chunks > 500 kB, largest `firebase` `435.84 kB` / `102.18 kB` gzip, `10.47s`).
+- `provider-app` (`npm run build`): PASS (`2964 modules`, `0` chunks > 500 kB, largest `firebase` `435.84 kB` / `charts` `427.74 kB`, `19.36s`).
+- `admin-app` (`npm run build`): PASS (`2909 modules`, `0` chunks > 500 kB, largest `charts` `493.03 kB` / `firebase` `241.43 kB`, `17.62s`).
+- `backend` (`mvn -B test`, backend logic untouched in Phases 1-7): PASS (`Tests run: 29, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`).
+- `firestore-rules-tests` (`firebase emulators:exec --only firestore "npm test"`): PASS (`42/42` tests across `6` suites, `0` fail, `0` skipped).
+- `scripts/migrate-booking-otp-secrets.mjs` (`node --check`): PASS (`exit code 0`).
+
+(e) BROWSER RESPONSIVE QA & SCREENSHOTS (PHASE 5)
+--------------------------------------------------------------------------------
+- Inspected reachable routes at `1440x900`, `1024x768`, `768x1024`, and `390x844` against live dev servers (`5173`, `5174`, `5175`). Note: Protected routes requiring live authenticated Firebase sessions (`/dashboard`, `/profile`, `/book/:id`, `/bookings`, provider/admin inner consoles) were verified by route compilation and unauthenticated redirect checks rather than live sign-in sessions during headless inspection.
+- Defects found & resolved during visual QA:
+  1. `customer-app` `Navbar.jsx`: eliminated `390px` horizontal overflow (`+26px`), fixed `1024px` link overlap with location pill/bell, and matched `hidden lg:flex` to `BottomNavigation` `lg:hidden` to remove duplicate navigation at `768px`.
+  2. `customer-app` `Avatar.jsx`: added `w-fit self-start sm:self-auto` so the online/offline dot stays anchored on the avatar image on narrow `flex-col` layouts.
+  3. `customer-app` `ProviderMap.jsx` & `MapPage.jsx`: enabled top-right `<ZoomControl />` and raised mobile map height (`calc(100dvh - 148px)`) so Leaflet attribution is never clipped by the mobile bottom nav.
+  4. `Select.jsx` (all 3 apps) & `LandingPage.jsx`: replaced conflicting overlay chevron with a vertically centered (`h-12`/`h-[52px]`, `py-0 leading-[46px]`/`leading-[50px]`) single-arrow native dropdown.
+  5. `customer-app` & `admin-app` `LoginPage.jsx` / `ForgotPasswordPage.jsx`: fixed single-row label + Forgot Password baseline alignment and separated `.bg-dark-grid-pattern` overlay over `bg-brand-ink` gradient so dark theme renders cleanly.
+  6. `admin-app` `ErrorPage.jsx` & `NotFoundPage.jsx`: removed `<button>` nested inside `<a>` by using `useNavigate()`.
+  7. `provider-app` `DesignPreviewPage.jsx` & `SignupPage.jsx`: enabled dark canvas theme compatibility (`bg-gray-50 dark:bg-brand-ink`) + high-contrast wordmarks, and shortened `"e.g. Rajesh Electric Works"` placeholder to fit `390px`.
+- Archived `25` verified PNG screenshots in `docs/screenshots/{customer-app,provider-app,admin-app}/`.
+
+(f) MISSING BACKEND METRICS & EXPLICIT UI PLACEHOLDERS
+--------------------------------------------------------------------------------
+- New User Signups Trend (`/admin/analytics/users-trend`): no backend endpoint exists -> `AdminDashboard` displays a labeled `"Placeholder Data"` line chart.
+- Historical KPI Period Deltas (`totalCustomers`, `verifiedProviders`, `pendingVerifications`): no backend comparison endpoint -> KPI footers explicitly label `"No period delta endpoint"` / `"Live queue count"`.
+- Aggregate Bookings by Status / Service (`AdminDashboard`): computed client-side from latest `100` bookings (`getAllBookings('ALL', 100)`) and labeled `"Sampled"`.
+- Provider KYC Document Storage (`AdminProviders`): no KYC upload/view endpoints exist -> detail drawer displays a labeled `"Placeholder"` verification checklist.
+- Public Homepage Stats (`LandingPage`): derived from nearby providers API when available with `"Sample platform benchmark"` fallback labels when empty/offline.
+
+(g) FIRESTORE MIGRATION & DEPLOY PREPARATION (PHASE 6)
+--------------------------------------------------------------------------------
+- Checked `BookingService.java` and `firestore.rules`: new bookings already store `startOtp` solely in `bookings/{id}/secrets/otp` (customer-read-only), while any pre-existing production booking docs holding an inline `startOtp` field would remain readable to assigned providers under `firestore.rules`.
+- Created `scripts/migrate-booking-otp-secrets.mjs` (dry-run by default, `--apply` to execute in batches of `400`) + `scripts/package.json` without executing against production or running `firebase deploy`.
+
+(h) DEPLOYMENT & SMOKE-TEST CHECKLIST
+--------------------------------------------------------------------------------
+1. Review `ui-website-redesign` on GitHub and merge into `main` when ready to ship.
+2. Before enforcing updated `firestore.rules` on live bookings, run dry-run and apply migration:
+     cd scripts && npm install
+     FIREBASE_CREDENTIALS_PATH=<path-to-sa.json> node migrate-booking-otp-secrets.mjs
+     FIREBASE_CREDENTIALS_PATH=<path-to-sa.json> node migrate-booking-otp-secrets.mjs --apply
+3. Deploy Firestore rules (`firebase deploy --only firestore:rules`) after verifying `firestore-rules-tests` (`42/42`).
+4. Ensure Vercel Root Directory settings point to `customer-app`, `provider-app`, and `admin-app` respectively, with `VITE_API_BASE_URL` pointing to Render.
+5. Smoke test live deployments at `1440px` and `390px`:
+   - Customer signup/login, city switch, provider booking, and OTP arrival verification
+   - Provider `GO ONLINE` toggle, request accept/reject, and booking OTP start/complete
+   - Admin login (`ADMIN` role), KPI charts, provider approve/reject modal, and review hide + undo toast
+
+================================================================================
+
+
+================================================================================
+POST-REDESIGN VERIFICATION AUDIT
+Generated: 2026-11-26 21:56:09 +05:30
+================================================================================
+
+Audit basis: direct inspection of repository files, git status/branch/log output,
+production Vite builds, Maven test run, Firestore Rules Emulator test run, and
+archived screenshots under /docs/screenshots/. No application code was modified
+during this audit.
+
+--------------------------------------------------------------------------------
+A. PHASE-BY-PHASE STATUS
+--------------------------------------------------------------------------------
+Phase 0: Git setup (branch created, logical commits made, branch pushed)
+  - Branch `ui-website-redesign` created from `main`: Done
+  - Pre-redesign work organized into 5 logical commits (`6078a57`, `1771fe1`, `56f28d8`, `c742f7a`, `beb479f`): Done
+  - Pushed to `origin/ui-website-redesign`: Done
+
+Phase 1: customer-app website layouts (`21b9325`, `21ba6f2`)
+  - BottomSheet responsive modal/drawer (`customer-app/src/components/ui/BottomSheet.jsx`): Done
+  - Navbar with Services mega-dropdown, XL search box, profile menu (`customer-app/src/components/common/Navbar.jsx`): Done
+  - 4-column desktop Footer (`customer-app/src/components/common/Footer.jsx`): Done
+  - BottomNavigation hidden at lg+ (`customer-app/src/components/common/BottomNavigation.jsx`): Done
+  - CustomerLayout (`customer-app/src/layouts/CustomerLayout.jsx`): Done
+  - LandingPage (`customer-app/src/pages/LandingPage.jsx`) — dark hero, floating booking card, 5x2 category grid, stats band, 4-col providers, 3-col testimonials, Become-a-partner banner: Done (Note: stats band falls back to "Sample platform benchmark" text when zero nearby providers are returned)
+  - ServiceListPage (`customer-app/src/pages/customer/ServiceListPage.jsx`): Done
+  - CustomerDashboard (`customer-app/src/pages/customer/CustomerDashboard.jsx`): Done
+  - NearbyProvidersPage (`customer-app/src/pages/customer/NearbyProvidersPage.jsx`): Done
+  - MapPage (`customer-app/src/pages/customer/MapPage.jsx`): Done
+  - ProviderDetailPage (`customer-app/src/pages/customer/ProviderDetailPage.jsx`): Done (Minor responsive note: mobile fixed bar uses `bottom-16 md:bottom-0` while BottomNav stays visible up to `< lg`)
+  - BookingFlow (`customer-app/src/pages/customer/BookingFlow.jsx`): Done
+  - MyBookingsPage (`customer-app/src/pages/customer/MyBookingsPage.jsx`): Done
+  - BookingDetailPage, NotificationsPage, FavoritesPage, ProfilePage (`customer-app/src/pages/customer/*.jsx`): Done
+
+Phase 2: provider-app SaaS dashboard layouts (`7cc4ff1`, `21ba6f2`)
+  - BottomSheet responsive modal/drawer (`provider-app/src/components/ui/BottomSheet.jsx`): Done
+  - ProviderLayout 240px left sidebar + persistent GO ONLINE status card + top bar + mobile BottomNav `< lg` (`provider-app/src/layouts/ProviderLayout.jsx`): Done
+  - ProviderDashboard (`provider-app/src/pages/provider/ProviderDashboard.jsx` — 4 KPIs, 7d/30d Recharts chart, Recent Jobs table, right duty/verification column): Done
+  - ProviderRequests (`provider-app/src/pages/provider/ProviderRequests.jsx` — multi-column grid + mute & countdown): Done
+  - ProviderActiveJob & ProviderJobDetailPage (`provider-app/src/pages/provider/ProviderActiveJob.jsx`, `ProviderJobDetailPage.jsx`): Done (Minor responsive note: mobile CTA uses `bottom-[68px] md:bottom-0` while BottomNav is `lg:hidden`)
+  - ProviderBookings (`provider-app/src/pages/provider/ProviderBookings.jsx` — tabs + search + sort + desktop table): Done
+  - ProviderEarnings (`provider-app/src/pages/provider/ProviderEarnings.jsx` — hero banner + Recharts bar chart + sortable payout table): Done
+  - ProviderProfile (`provider-app/src/pages/provider/ProviderProfile.jsx` — left sub-nav + 6 panels) & wide SignupPage (`provider-app/src/pages/SignupPage.jsx`): Done
+
+Phase 3: admin-app full redesign (`8dfeb07`, `21ba6f2`)
+  - AdminLayout collapsible dark sidebar + breadcrumbs + search + alerts bell + avatar menu (`admin-app/src/layouts/AdminLayout.jsx`): Done
+  - LoginPage, ForgotPasswordPage, NotFoundPage, ForbiddenPage, ErrorPage, ErrorBoundary (`admin-app/src/pages/*.jsx`, `admin-app/src/components/common/ErrorBoundary.jsx`): Done
+  - AdminDashboard (`admin-app/src/pages/admin/AdminDashboard.jsx` — 6 KPIs + 4 Recharts charts + Needs Attention + Activity feed): Done (New Users chart & KPI trend footers clearly labeled as placeholders/sampled due to missing backend endpoints)
+  - AdminProviders (`admin-app/src/pages/admin/AdminProviders.jsx` — tabs, sticky table, CSV export, approve/reject Modal, KYC placeholder drawer): Done
+  - AdminUsers (`admin-app/src/pages/admin/AdminUsers.jsx` — role tabs, search, sort, CSV, PaginationBar, drawer): Done
+  - AdminBookings & AdminReviews (`admin-app/src/pages/admin/AdminBookings.jsx`, `AdminReviews.jsx` — status/rating filters, CSV, PaginationBar, drawer, 5s Undo hide/restore toast): Done
+
+Phase 4: Cleanup (`1fe94bb`)
+  - Removed 18 confirmed zero-import legacy files via `git rm`: Done
+  - React.lazy + Suspense route code-splitting in all 3 `AppRoutes.jsx` + Rollup `manualChunks` in all 3 `vite.config.js`: Done
+  - Standardized `provider-app/.env.example`, created `admin-app/.env.example`, added `Local development` docs to `README.md`: Done
+
+Phase 5: Verification (`21ba6f2`)
+  - Production builds + Maven backend tests + Firestore rules emulator tests: Done
+  - Responsive Playwright browser verification at `1440`, `1024`, `768`, `390`: Done for public/auth/error/preview routes; auth-gated inner routes Unverified live in browser
+  - Archived PNG screenshots under `/docs/screenshots/`: Partially done — 25 PNGs exist at `1440px` and `390px` only (`0` PNGs captured/saved at `1024px` or `768px`, and auth-gated routes not screenshotted). CORRECTION to line 1005: `docs/screenshots/customer-app/providers-1440.png` also shows skeleton placeholders mid-load instead of resolved provider cards.
+
+Phase 6: Deploy preparation (`1a2469d`)
+  - Inspected `BookingService.java` and `firestore.rules` and authored idempotent dry-run migration utility `scripts/migrate-booking-otp-secrets.mjs` + `scripts/package.json` without executing deploys or mutations: Done
+
+Phase 7: Report (`ee24fcc`)
+  - Appended `WEBSITE UI REDESIGN REPORT` to `LOCALGO_PROJECT_ANALYSIS.txt`: Done (note minor inaccuracies identified in Sections A, D, and E of this audit)
+
+--------------------------------------------------------------------------------
+B. GIT AND DEPLOYMENT STATE
+--------------------------------------------------------------------------------
+1. Observed git output:
+   `git status`:
+     On branch ui-website-redesign
+     Your branch is up to date with 'origin/ui-website-redesign'.
+     nothing to commit, working tree clean
+     (Note: prior to writing this audit; appending this section dirties `LOCALGO_PROJECT_ANALYSIS.txt` only.)
+
+   `git branch -a`:
+       main
+     * ui-website-redesign
+       remotes/origin/main
+       remotes/origin/ui-website-redesign
+
+   `git remote -v`:
+     origin  https://github.com/vivekboggala/localgo-services.git (fetch)
+     origin  https://github.com/vivekboggala/localgo-services.git (push)
+
+   `git log --oneline -20`:
+     ee24fcc docs: append Phase 7 WEBSITE UI REDESIGN REPORT
+     1a2469d chore: add idempotent booking startOtp secrets migration script
+     21ba6f2 ui: fix responsive browser findings and archive verified screenshots
+     1fe94bb chore: remove unused legacy components, add route code-splitting and local dev docs
+     8dfeb07 ui: complete admin-app website console redesign
+     7cc4ff1 ui: convert provider-app to SaaS partner dashboard
+     21b9325 ui: convert customer-app to full desktop website layouts
+     beb479f admin-app: pagination and cleanup
+     c742f7a ui: customer-app and provider-app mobile-first redesign
+     56f28d8 ui: shared design system and /design-preview in all apps
+     1771fe1 chore: remove legacy frontend, add CI workflow, update README
+     6078a57 backend: security hardening, pricing, OTP isolation, rate limiting, notifications, auto-expire
+     2ddd4d1 Separate Customer, Provider, and Admin websites into standalone apps
+     26678b7 Sync completedJobs from real bookings and enforce Uber/Rapido duty status
+     74b179e Remove duplicate reset link on login and stepper bar on forgot-password
+     eafd115 Add 2-step forgot-password OTP flow and Admin verification studio
+     af1ab7e Fix disappearing providers and simplify booking verification to single start OTP
+     2837e60 Add Madanapalle and Palamaner demo providers with location preset
+     095890f Fix provider online/offline presence sync and live customer availability
+     2bf04ff feat: add interactive provider request-to-completion step flow across all apps
+
+2. Current branch & push state:
+   - Current branch: `ui-website-redesign`.
+   - Pushed to `origin/ui-website-redesign`: Yes (`up to date`).
+   - Uncommitted changes: None in application code (clean working tree before appending this audit section).
+   - Anything pushed or merged to `main`: No (`main` remains at `2ddd4d1`).
+
+3. Vercel preview / deployed URL state:
+   - Live Vercel deployment state is **Unverified** from local workspace tools (no Vercel CLI inspection or live remote deployment fetch performed after push).
+   - What to check in the Vercel Dashboard (for each of the 3 Vercel projects — customer, provider, admin):
+     - Confirm Project Settings -> General -> Root Directory is `customer-app`, `provider-app`, and `admin-app` respectively.
+     - Open Deployments -> locate the automatic preview deployment triggered by Git branch `ui-website-redesign` (commit `ee24fcc` or latest) to view the redesigned UI before merging.
+     - Confirm Production Branch remains `main` (which still serves `2ddd4d1` until merged).
+
+4. Confirmation:
+   - Confirmed: `firebase deploy` was NOT executed.
+   - Confirmed: Nothing was merged or pushed to `main` (`origin/main` still points to `2ddd4d1`).
+
+--------------------------------------------------------------------------------
+C. PAGE-BY-PAGE LAYOUT AUDIT
+--------------------------------------------------------------------------------
+
+### 1. customer-app
+
+| Route | Page file | Desktop layout used (`>=1024px`) | Container max-width | Phone column on desktop? | Tablet (`768px`) behavior | Mobile (`390px`) behavior | Skeleton / Empty / Error states? |
+|---|---|---|---|---|---|---|---|
+| `/` | `customer-app/src/pages/LandingPage.jsx` | 12-col Hero + booking card, 5x2 categories, 3-col steps, 4-col providers, 3-col testimonials, 12-col partner banner | `max-w-7xl` | No | 3–5 col category grid; 1-col stacked hero; `BottomNavigation` `<lg` | 2-col categories; stacked hero card + sticky `BottomNavigation` | Yes (SkeletonCard / ErrorState; no EmptyState component on hero) |
+| `/services` | `customer-app/src/pages/customer/ServiceListPage.jsx` | 12-col split: 3-col sticky category filter sidebar + 9-col (3–4 col service cards) | `max-w-7xl` | No | Horizontal pill category bar + 3-col service cards | Search bar + horizontal chips + 1–2 col cards | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/dashboard` | `customer-app/src/pages/customer/CustomerDashboard.jsx` | Multi-column booking grid + 3–4 col quick-access services & pros | `max-w-7xl` | No | 2-col cards | Single-column stacked sections + `BottomNavigation` | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/providers`, `/providers/nearby` | `customer-app/src/pages/customer/NearbyProvidersPage.jsx` | 12-col 3-pane: sticky 3-col Filters + 5-col pro list + 4-col Leaflet map | `max-w-7xl` | No | 2-col list or full map via List/Map toggle + chip bar | Stacked filters/list toggle (`BottomSheet` all filters) + `BottomNavigation` | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/providers/:id` | `customer-app/src/pages/customer/ProviderDetailPage.jsx` | Full-width dark hero band + 12-col split (8-col details/services/reviews + 4-col sticky booking card) | `max-w-7xl` | No | Single column details + fixed bottom CTA | Stacked + sticky bottom CTA (`fixed bottom-16 md:bottom-0` overlaps `<lg` slightly at `md`) | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/map` | `customer-app/src/pages/customer/MapPage.jsx` | Split screen: fixed 380px scrollable pro sidebar + full-height Leaflet map (no Footer) | Full bleed (`w-full`) | No | Full-height map + compact draggable sheet | Full-height map (`calc(100dvh - 148px)`) + bottom sheet above `BottomNavigation` | Yes (`Skeleton` + inline empty copy; no ErrorState banner) |
+| `/book/:providerId` | `customer-app/src/pages/customer/BookingFlow.jsx` | 12-col split: 7-col multi-step booking form + 5-col sticky price/pro summary | `max-w-7xl` (Success state card uses centered `max-w-xl` inside `max-w-7xl`) | No | Stacked summary + sticky footer CTA | Stacked steps + sticky CTA | Yes (SkeletonCard / ErrorState; inline confirmation view) |
+| `/bookings`, `/my-bookings` | `customer-app/src/pages/customer/MyBookingsPage.jsx` | 12-col desktop table (`8`-col table + `4`-col booking detail preview card) | `max-w-7xl` | No | 2-col booking cards (`lg:hidden`) | Single-column booking cards | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/bookings/:id` | `customer-app/src/pages/customer/BookingDetailPage.jsx` | 12-col split (7-col live Leaflet map + vertical timeline + 5-col OTP/details/actions) | `max-w-7xl` | No | Stacked map + timeline + actions | Single-column stacked | Yes (SkeletonCard / ErrorState; status-driven actions) |
+| `/favorites` | `customer-app/src/pages/customer/FavoritesPage.jsx` | 3–4 col `ProviderCard` grid | `max-w-7xl` | No | 2-col `ProviderCard` grid | 1-col `ProviderCard` stack | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/notifications` | `customer-app/src/pages/customer/NotificationsPage.jsx` | 12-col split (3-col filter rail + 9-col notification feed) | `max-w-7xl` | No | Stacked filter chips + notification cards | Horizontal filter chips + stacked feed | Yes (SkeletonList / EmptyState / ErrorState) |
+| `/profile` | `customer-app/src/pages/customer/ProfilePage.jsx` | 12-col split (4-col vertical sub-nav + 8-col Personal Info / Saved Addresses / Security panels) | `max-w-7xl` | No | Stacked cards | Single-column forms + saved addresses | Yes (EmptyState for addresses; toast validation; no full-page Skeleton/ErrorState) |
+| `/login` | `customer-app/src/pages/LoginPage.jsx` | `AuthSplitLayout`: 12-col split (5-col dark brand panel + 7-col form card) | Centered `max-w-md` form in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` single column card (left panel hidden `<lg`) | Single column form card | Loading button + `role="alert"` inline error banner |
+| `/signup` | `customer-app/src/pages/SignupPage.jsx` | `AuthSplitLayout`: 12-col split (5-col dark panel + 7-col form card) | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` single column card | Single column form card | Loading button + inline validation/alert banner |
+| `/verify-email` | `customer-app/src/pages/auth/VerifyEmailPage.jsx` | `AuthSplitLayout`: 12-col split | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` card | Single column OTP boxes | Loading button + `role="alert"` error banner |
+| `/forgot-password` | `customer-app/src/pages/auth/ForgotPasswordPage.jsx` | `AuthSplitLayout`: 12-col split | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` card | Single column 3-step recovery | Loading button + `role="alert"` error banner |
+| `/design-preview` | `customer-app/src/pages/DesignPreviewPage.jsx` | Full system showcase: header band + 2-col cards | `max-w-6xl` | No | 2-col grids where specified | Single column stacked | Interactive showcase (SkeletonCard / EmptyState / ErrorState) |
+| `/error` | `customer-app/src/pages/ErrorPage.jsx` | Standalone centered error state card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A (is ErrorPage) |
+| `*` (404) | `customer-app/src/pages/NotFoundPage.jsx` | Standalone centered 404 card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A (is 404 page) |
+
+### 2. provider-app
+
+| Route | Page file | Desktop layout used (`>=1024px`) | Container max-width | Phone column on desktop? | Tablet (`768px`) behavior | Mobile (`390px`) behavior | Skeleton / Empty / Error states? |
+|---|---|---|---|---|---|---|---|
+| `/dashboard` | `provider-app/src/pages/provider/ProviderDashboard.jsx` | Sidebar (`240px`) + 4 KPI row + 12-col split (8-col Recharts 7d/30d chart + Recent Jobs table; 4-col Duty toggle, verification & live request) | `max-w-7xl` (in `ProviderLayout`) | No | 2-col KPIs + stacked panels + `BottomNav` | 2-col KPIs + stacked cards + `BottomNav` | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/requests` | `provider-app/src/pages/provider/ProviderRequests.jsx` | Sidebar + 2–3 col live request card grid w/ timers + audio chime mute toggle | `max-w-7xl` | No | 2-col request grid (`md:grid-cols-2`) + `BottomNav` | Single-column request cards + `BottomNav` | Yes (SkeletonList / EmptyState / ErrorState) |
+| `/jobs` | `provider-app/src/pages/provider/ProviderActiveJob.jsx` | Sidebar + 12-col master-detail split (5-col active jobs queue + 7-col embedded `ProviderJobDetailPanel`) | `max-w-7xl` | No | Single column active list; click opens detail | Stacked active cards + `BottomNav` | Yes (SkeletonList / EmptyState / ErrorState) |
+| `/jobs/:id` | `provider-app/src/pages/provider/ProviderJobDetailPage.jsx` | Sidebar + 12-col split (7-col map/OTP/customer/notes + 5-col timeline/summary/action box) | `max-w-7xl` | No | Stacked; note fixed CTA uses `bottom-[68px] md:bottom-0` conflicting with `<lg` BottomNav at 768px | Stacked + sticky bottom action CTA above `BottomNav` | Yes (SkeletonList / ErrorState) |
+| `/bookings` | `provider-app/src/pages/provider/ProviderBookings.jsx` | Sidebar + status Tabs + Search/Sort + full sortable `<table>` | `max-w-7xl` | No | Card list (`lg:hidden`) + `BottomNav` | Card list + `BottomNav` | Yes (SkeletonList / EmptyState / ErrorState) |
+| `/earnings` | `provider-app/src/pages/provider/ProviderEarnings.jsx` | Sidebar + 4-col Hero stats band + Recharts BarChart + sortable payout `<table>` | `max-w-7xl` | No | Card list (`lg:hidden`) + `BottomNav` | 2-col hero metrics + chart + card list + `BottomNav` | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/profile` | `provider-app/src/pages/provider/ProviderProfile.jsx` | Sidebar + 12-col split (4-col vertical sub-nav + 8-col Overview, Services, Pricing, Coverage Leaflet Map + Radius Slider, Docs, Theme/Security) | `max-w-7xl` | No | Accordion/stacked sections + `BottomNav` | Single-column sections + `BottomNav` | Yes (SkeletonCard / ErrorState; inline lists) |
+| `/login` | `provider-app/src/pages/LoginPage.jsx` | `AuthSplitLayout`: 12-col split (5-col dark Partner perks + 7-col form card) | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` single column card | Single column dark form card | Loading button + `role="alert"` error banner |
+| `/signup` | `provider-app/src/pages/SignupPage.jsx` | `AuthSplitLayout` (`wideForm`): 12-col split (5-col dark panel + wide 7-col 2-col form card) | Wide `max-w-xl` inside right 7 cols | Intentional Auth Split (No) | 2-col internal fields (`md:grid-cols-2`) inside card | Single column 3-step registration | Loading button + `role="alert"` error banner |
+| `/verify-email` | `provider-app/src/pages/auth/VerifyEmailPage.jsx` | `AuthSplitLayout`: 12-col split | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` card | Single column OTP boxes | Loading button + `role="alert"` error banner |
+| `/forgot-password` | `provider-app/src/pages/auth/ForgotPasswordPage.jsx` | `AuthSplitLayout`: 12-col split | Centered `max-w-md` in right 7 cols | Intentional Auth Split (No) | Centered `max-w-md` card | Single column 3-step recovery | Loading button + `role="alert"` error banner |
+| `/design-preview` | `provider-app/src/pages/DesignPreviewPage.jsx` | Header band + multi-column showcase grids (dark-mode aware) | `max-w-6xl` | No | 2-col grids where specified | Single column stacked | Interactive showcase (SkeletonCard / EmptyState / ErrorState) |
+| `/error` | `provider-app/src/pages/ErrorPage.jsx` | Standalone centered error card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A |
+| `*` (404) | `provider-app/src/pages/NotFoundPage.jsx` | Standalone centered 404 card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A |
+
+### 3. admin-app
+
+| Route | Page file | Desktop layout used (`>=1024px`) | Container max-width | Phone column on desktop? | Tablet (`768px`) behavior | Mobile (`390px`) behavior | Skeleton / Empty / Error states? |
+|---|---|---|---|---|---|---|---|
+| `/dashboard` | `admin-app/src/pages/admin/AdminDashboard.jsx` | Collapsible ink sidebar + 6 KPI grid (`lg:grid-cols-3`) + 12-col Recharts charts (Area + Donut + Bar + Placeholder Line) + Needs Attention & Recent Activity 12-col split | `max-w-7xl` (in `AdminLayout`) | No | 2-col KPIs (`sm:grid-cols-2`), stacked charts, slide-out mobile nav drawer | 1-col KPIs & charts, sticky header w/ menu drawer | Yes (SkeletonCard / EmptyState / ErrorState) |
+| `/providers` | `admin-app/src/pages/admin/AdminProviders.jsx` | Sidebar + Tabs + Search/CSV bar + sticky-header table + `PaginationBar` + right-side `BottomSheet` drawer (`desktopPresentation="drawer"`) + Reject `Modal` | `max-w-7xl` | No | Mobile slide-out nav + table scrolling / card detail drawer | Responsive stacked cards/table scroll + full drawer | Yes (`SkeletonTableRow` / `EmptyState` / toast on API error; no `ErrorState` component) |
+| `/users` | `admin-app/src/pages/admin/AdminUsers.jsx` | Sidebar + role Tabs + Search/Sort/CSV + sticky-header table + `PaginationBar` + right-side drawer | `max-w-7xl` | No | Responsive table scroll + mobile drawer | Stacked user controls + drawer | Yes (`SkeletonTableRow` / `EmptyState` / toast on API error; no `ErrorState` component) |
+| `/bookings` | `admin-app/src/pages/admin/AdminBookings.jsx` | Sidebar + status Filter chips + Search/Sort/CSV + sticky-header table + `PaginationBar` + right-side drawer | `max-w-7xl` | No | Responsive table scroll + mobile drawer | Horizontal filter chips + drawer | Yes (`SkeletonTableRow` / `EmptyState` / toast on API error; no `ErrorState` component) |
+| `/reviews` | `admin-app/src/pages/admin/AdminReviews.jsx` | Sidebar + rating Filter chips (`1-2* Flagged`) + Search/Sort/CSV + table (highlighted flagged rows) + Undo toast + `PaginationBar` + drawer | `max-w-7xl` | No | Responsive table scroll + mobile drawer | Filter chips + drawer | Yes (`SkeletonTableRow` / `EmptyState` / toast on API error; no `ErrorState` component) |
+| `/login` | `admin-app/src/pages/LoginPage.jsx` | Standalone dark gradient (`#0B0B0F`) + grid overlay centered Admin Sign In card | Centered `max-w-md` | Centered auth card (Yes, intentional) | Centered `max-w-md` card | Single column centered card | Loading button + `role="alert"` error banner |
+| `/forgot-password` | `admin-app/src/pages/auth/ForgotPasswordPage.jsx` | Standalone dark gradient + grid overlay centered 3-step recovery card | Centered `max-w-md` | Centered auth card (Yes, intentional) | Centered `max-w-md` card | Single column centered card | Loading button + `role="alert"` error banner |
+| `/design-preview` | `admin-app/src/pages/DesignPreviewPage.jsx` | Header band + multi-column showcase grids | `max-w-6xl` | No | 2-col grids where specified | Single column stacked | Interactive showcase (SkeletonCard / EmptyState / ErrorState) |
+| `/forbidden` | `admin-app/src/pages/ForbiddenPage.jsx` | Standalone centered 403 card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A |
+| `/error` | `admin-app/src/pages/ErrorPage.jsx` | Standalone centered error card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A |
+| `*` (404) | `admin-app/src/pages/NotFoundPage.jsx` | Standalone centered 404 card | `max-w-md` | Centered utility card (Yes, intentional) | Centered utility card | Single column full width | N/A |
+
+- **Pages still looking like a phone screen on a large monitor**:
+  Zero primary workspace/app pages remain constrained to narrow phone columns. Only standalone auth/utility cards (`admin-app/LoginPage`, `admin-app/ForgotPasswordPage`, and `NotFoundPage`/`ForbiddenPage`/`ErrorPage` across apps) intentionally use `max-w-md` centered cards (while `customer-app` and `provider-app` auth pages sit inside desktop `AuthSplitLayout`).
+- **Pages still containing `max-w-2xl`, `max-w-3xl`, or `max-w-4xl` as main content wrapper**:
+  Zero across all three apps (`git grep` confirmed `max-w-7xl` on every workspace page and `max-w-6xl` on `DesignPreviewPage`).
+- **Routes rendering an old (pre-redesign) page or importing zero components from `src/components/ui`**:
+  Zero (`0` pages across `customer-app`, `provider-app`, and `admin-app` lack `components/ui` imports).
+
+--------------------------------------------------------------------------------
+D. DESIGN SYSTEM CONSISTENCY
+--------------------------------------------------------------------------------
+1. Tokens & hardcoded colors outside `src/components/ui/`:
+   All three `tailwind.config.js` files share the LocalGo tokens (`#FFC700` yellow, `#0B0B0F` ink, Plus Jakarta Sans / Inter, 12px/16px/999px radii, semantic booking/status colors). Exact matches found outside `src/components/ui/`:
+   - `customer-app`:
+     - Raw hex strings: `23` total (`9` excluding `DesignPreviewPage.jsx` token swatches): `index.css` scrollbar/base (`5`), `ProviderMap.jsx` Leaflet inline HTML pin styles (`4`).
+     - `slate-*`: `0`
+     - `blue-*`: `1` (`customer-app/src/pages/customer/NotificationsPage.jsx:80` uses `bg-blue-50 text-booking-accepted border-blue-200`)
+     - `indigo-*`: `1` (`customer-app/src/pages/customer/NotificationsPage.jsx:62` uses `bg-indigo-50 text-booking-ontheway border-indigo-200`)
+   - `provider-app`:
+     - Raw hex strings: `41` total (`27` excluding `DesignPreviewPage.jsx` swatches): `index.css` base/dark/scrollbar (`7`), `ProviderMap.jsx` Leaflet pin & circle fill (`3`), `RequestCard.jsx` countdown ring SVG (`1`), `ProviderDashboard.jsx` & `ProviderEarnings.jsx` Recharts CartesianGrid/Tooltip/Bar hex (`14`), `ProviderProfile.jsx` description copy (`2`).
+     - `slate-*`: `0`, `blue-*`: `0`, `indigo-*`: `0`.
+   - `admin-app`:
+     - Raw hex strings: `50` total (`36` excluding `DesignPreviewPage.jsx` swatches): `index.css` base/scrollbar (`5`), `AdminDashboard.jsx` Recharts chart series/grids/tooltips (`31`).
+     - `slate-*`: `1` (`admin-app/src/components/common/ServerWakeBanner.jsx:23` still has `bg-slate-900 ... border-slate-700`) — **CORRECTION** to Phase 3/7 claim that `admin-app` was completely converted off `slate`/`blue`.
+     - `blue-*`: `1` (`admin-app/src/components/common/ServerWakeBanner.jsx:25` still has `text-blue-400`).
+     - `indigo-*`: `0`.
+   (Note: inside `src/components/ui/Badge.jsx` across apps, `blue-*` and `indigo-*` Tailwind utilities are used alongside `booking-accepted` and `booking-ontheway`.)
+
+2. Duplication / divergence across the 3 `src/components/ui/` folders:
+   MD5 parity comparison vs `customer-app/src/components/ui/`:
+   - `admin-app/src/components/ui/` matches `customer-app` identically on **23 of 26** files. The **3 intentional/minor diffs** are:
+     - `Avatar.jsx`: `customer-app` added `w-fit self-start sm:self-auto` (`flex-col` mobile fix); `admin-app` and `provider-app` do not have that class.
+     - `BottomSheet.jsx`: `admin-app` uses drawer width `lg:max-w-[480px]` vs `customer-app`/`provider-app` `lg:max-w-[440px]`.
+     - `ConfirmDialog.jsx`: `customer-app` accepts an optional `children = null` slot (used on `BookingDetailPage`); `admin-app` and `provider-app` have identical variant minus `children` slot support (actually `provider-app`'s `ConfirmDialog.jsx` wasn't MD5-equal due to `dark:` classes).
+   - `provider-app/src/components/ui/` diverges intentionally on **19 of 26** files solely to support Tailwind `dark:` variants (52px touch targets, dark card/input/modal/tab surfaces), plus matching `index.js`, `Logo.jsx`, `PasswordInput.jsx`, `RatingStars.jsx`, `Sidebar.jsx`, `Toast.jsx`.
+
+3. Responsive `BottomSheet` and `BottomNav`:
+   - `BottomSheet`: renders as a draggable bottom sheet on `<lg` and switches to a centered modal (`sm:items-center`) or right-side drawer (`desktopPresentation="drawer"` -> `lg:items-stretch lg:justify-end`) at `lg+` cleanly across all 3 apps.
+   - `BottomNav`: hidden at `lg` (`lg:hidden`) in both `customer-app/src/components/common/BottomNavigation.jsx` (matching `Navbar.jsx` `hidden lg:flex`) and `provider-app/src/layouts/ProviderLayout.jsx` (matching sidebar `lg:flex`). Note `ProviderJobDetailPage.jsx:605` (`bottom-[68px] md:bottom-0`) and `ProviderDetailPage.jsx:561` (`bottom-16 md:bottom-0`) still switch bottom clearance at `md` (`768px`) instead of `lg` (`1024px`).
+
+4. `provider-app` light/dark theme toggle & light mode issues:
+   - Toggle exists cleanly in both `ProviderProfile.jsx` (Appearance & security panel) and the profile menu in `ProviderLayout.jsx`.
+   - Pages/sections broken or awkward in light mode (`html` without `dark` class):
+     - `ProviderDashboard.jsx:385` and `ProviderEarnings.jsx:237` hardcode Recharts dark grid strokes (`stroke="#2a2a33"`) and dark tooltips (`backgroundColor: '#0B0B0F'`) directly in JSX rather than reading light/dark theme state (`isDark`).
+     - `ProviderEarnings.jsx:165` (`bg-gray-900 text-brand-white`) and `ProviderProfile.jsx:251` (`bg-gray-900 text-brand-white`) keep permanent dark cards in light mode (intentional contrast cards, though text/border tokens around them are hardcoded dark rather than light surfaces).
+
+5. Accessibility basics:
+   - `:focus-visible` outlines (`#0B0B0F` on light, `#FFC700` on dark) exist globally in all 3 `index.css` files + `focus-visible` rings across key interactive cards (`10` in `customer-app`, `5` in `provider-app`, `3` in `admin-app`).
+   - `aria-label` attributes exist extensively (`34` in `customer-app`, `20` in `provider-app`, `17` in `admin-app`).
+   - Verified color contrast: fixed earlier `/design-preview` light/dark wordmark & `<h1>` contrast failure in `provider-app`, and fixed transparent background on `admin-app` `/login` & `/forgot-password`. Note: `text-gray-400` (`#9A9AA5`) helper captions on `#FFFFFF` (seen in minor micro-copy lines like chart footnotes in `AdminDashboard.jsx:488` and small badges) fall below WCAG AA 4.5:1 ratio and remain subtle.
+
+--------------------------------------------------------------------------------
+E. SCREENSHOTS AND VISUAL VERIFICATION
+--------------------------------------------------------------------------------
+1. `/docs/screenshots/` inventory (`25` total PNG files):
+   - `customer-app`: **10 PNGs** (1440px: 7 -> `design-preview-1440.png`, `landing-1440.png`, `login-1440.png`, `map-1440.png`, `provider-detail-1440.png`, `providers-1440.png`, `services-1440.png`; 390px: 3 -> `landing-390.png`, `map-390.png`, `providers-390.png`; **1024px: 0; 768px: 0**)
+   - `provider-app`: **8 PNGs** (1440px: 5 -> `design-preview-1440.png`, `forgot-password-1440.png`, `login-1440.png`, `not-found-1440.png`, `signup-1440.png`; 390px: 3 -> `design-preview-390.png`, `login-390.png`, `signup-390.png`; **1024px: 0; 768px: 0**)
+   - `admin-app`: **7 PNGs** (1440px: 6 -> `design-preview-1440.png`, `error-1440.png`, `forbidden-1440.png`, `forgot-password-1440.png`, `login-1440.png`, `not-found-1440.png`; 390px: 1 -> `login-390.png`; **1024px: 0; 768px: 0**)
+
+2. Pages NOT screenshotted at all four widths (`1440`, `1024`, `768`, `390`):
+   - **Every single page** across all 3 apps lacks saved PNG files at `1024px` and `768px` (those viewports were inspected programmatically for overflow/bounds in Playwright, not saved as PNGs).
+   - **All auth-gated inner routes** were NOT screenshotted at any width (live login sessions were not initiated):
+     - `customer-app`: `/dashboard`, `/profile`, `/book/:providerId`, `/bookings`, `/my-bookings`, `/bookings/:id`, `/favorites`, `/notifications`, `/verify-email`, `/error`, and `1440px`/`390px` missing widths on `/services`, `/provider-detail`, `/login`, `/signup`, `/forgot-password`, `/design-preview`, `/not-found`.
+     - `provider-app`: `/dashboard`, `/requests`, `/jobs`, `/jobs/:id`, `/bookings`, `/earnings`, `/profile`, `/verify-email`, `/error`.
+     - `admin-app`: `/dashboard`, `/providers`, `/users`, `/bookings`, `/reviews`.
+
+3. Visual observations from inspecting actual PNG screenshots in `docs/screenshots/`:
+   - `customer-app/landing-1440.png`: Crisp top navbar, dark architectural grid hero, aligned floating "Book a service" form card, centered native dropdown arrow in "All Home Services", 10-category grid preview below fold. No overlaps or overflow.
+   - `customer-app/landing-390.png`: Clean mobile header (`LocalGo`, location pill, bell, `Sign Up`) without overflow; minor cosmetic note — location pill truncates `"Your L..."` tightly inside `max-w-[112px]`. Stacked hero card and `BottomNav` render cleanly.
+   - `customer-app/services-1440.png`: Clean 2-col layout (sticky left filter sidebar + 4-col service card grid); category names & pricing chips unclipped; `Washing Machine ...` slightly truncates with ellipsis at card title edge.
+   - `customer-app/providers-1440.png`: Filters sidebar (`<Select>` now shows a single crisp dropdown arrow), location bar, and Leaflet map + zoom controls render cleanly; **however**, the center list shows 3 gray skeleton placeholder cards because `/api/providers/nearby` had not resolved before the screenshot was taken.
+   - `customer-app/provider-detail-1440.png`: Dark hero banner (`Suresh Electricals & AC`, avatar with bottom-right status dot properly anchored, rating/jobs/exp box), 8/4 content + sticky booking summary card cleanly laid out; `Currently Offline` disables booking as expected.
+   - `customer-app/map-1440.png` & `map-390.png`: Full-bleed Leaflet map tiles render cleanly with user pulse marker and top-right `+`/`-` zoom controls; mobile draggable sheet (`Suresh Electricals & AC`) and OpenStreetMap attribution clear the bottom nav cleanly. Minor grammar copy: `"1 pros within 15 km"`.
+   - `provider-app/login-1440.png` & `signup-390.png`: Crisp `#0B0B0F` dark Partner split screen on desktop and clean 390px dark mobile signup card with full `"e.g. Rajesh Electric Works"` placeholder unclipped.
+   - `provider-app/design-preview-1440.png` & `customer-app/design-preview-1440.png` & `admin-app/design-preview-1440.png`: Both light (`customer-app`/`admin-app`) and dark (`provider-app`) DesignPreview canvases render high-contrast headings, unclipped badges, crisp color swatches, and clean 3-wordmark contrast pills.
+   - `admin-app/login-1440.png` & `forbidden-1440.png`: Centered white cards render cleanly (rich dark `#0B0B0F` grid behind `/login`, aligned `"Password *"` + `"Forgot Password?"` row; light `#F7F7F8` canvas behind `/forbidden`).
+
+--------------------------------------------------------------------------------
+F. BUILD, TEST AND PERFORMANCE RESULTS (FRESH RUNS DURING THIS AUDIT)
+--------------------------------------------------------------------------------
+1. Fresh production Vite builds & backend tests run cleanly on `2026-11-26`:
+   - `customer-app` (`npm run build`): **PASS** — `2368 modules transformed`, `12.45s`, exit `0`. Non-fatal Vite info notice: `ErrorPage.jsx` is dynamically imported by `AppRoutes.jsx` and statically imported by `ErrorBoundary.jsx`. Zero `>500 kB` chunk warnings.
+   - `provider-app` (`npm run build`): **PASS** — `2964 modules transformed`, `16.73s`, exit `0`. Same non-fatal `ErrorBoundary.jsx` / `ErrorPage.jsx` static+dynamic notice. Zero `>500 kB` chunk warnings.
+   - `admin-app` (`npm run build`): **PASS** — `2909 modules transformed`, `14.99s`, exit `0`. Same non-fatal `ForbiddenPage.jsx` static+dynamic notice (`ProtectedRoute.jsx` imports `ForbiddenPage`). Zero `>500 kB` chunk warnings.
+   - `backend` (`$env:Path = "C:\Program Files\Java\jdk-21\bin;" + $env:Path; mvn -B test`): **PASS** — **29 tests run, 0 failures, 0 errors, 0 skipped** (`BUILD SUCCESS` in `01:16 min`). Expected warning/error log lines appear inside negative-path unit tests (`BookingBugsFixTest`, `BookingOtpFlowTest`, `EmailServiceTest`, `SecurityHardeningTest`).
+
+2. Bundle sizes — Before Phase 4 vs Now:
+   (Before-Phase-4 figures taken from `LOCALGO_PROJECT_ANALYSIS.txt` lines `864–866` and `admin-app` pre-code-split build with `recharts` added in Phase 3; current figures from fresh audit builds):
+   - `customer-app`:
+     - Before: single monolithic `index.js` `1,089.61 kB` (before Phase 1 website pages) / `>500 kB` warning.
+     - Now (`0` chunks > 500 kB): `firebase` `435.84 kB` (`102.18 kB` gzip), `react` `165.55 kB` (`53.90 kB` gzip), `maps` `154.84 kB` (`45.30 kB` gzip), `index` `126.41 kB` (`42.38 kB` gzip), `icons` `21.19 kB`, plus 29 lazy route/component JS chunks (`0.33 kB`–`22.10 kB`) and CSS (`maps` `15.04 kB`, `index` `46.85 kB`).
+   - `provider-app`:
+     - Before: single monolithic `index.js` `1,463.46 kB` (`>500 kB` warning).
+     - Now (`0` chunks > 500 kB): `firebase` `435.84 kB` (`102.18 kB` gzip), `charts` `427.74 kB` (`122.95 kB` gzip), `react` `165.56 kB` (`53.90 kB` gzip), `maps` `155.01 kB` (`45.30 kB` gzip), `index` `120.11 kB` (`40.75 kB` gzip), `icons` `20.03 kB`, plus 24 lazy route/component JS chunks (`1.02 kB`–`20.30 kB`) and CSS (`maps` `15.04 kB`, `index` `44.29 kB`).
+   - `admin-app`:
+     - Before: `604.47 kB` pre-redesign (before `recharts`), `1,125.34 kB` (`316.60 kB` gzip) right after Phase 3 with `recharts` unsplit (`>500 kB` warning).
+     - Now (`0` chunks > 500 kB): `charts` `493.03 kB` (`138.98 kB` gzip), `firebase` `241.43 kB` (`58.44 kB` gzip), `react` `165.35 kB` (`53.84 kB` gzip), `index` `107.28 kB` (`37.41 kB` gzip), `icons` `15.81 kB`, plus 19 lazy route/UI chunks (`1.02 kB`–`25.14 kB`) and CSS `37.87 kB`.
+   - `React.lazy` + `Suspense` route code-splitting + Rollup `manualChunks`: Confirmed configured in all 3 `AppRoutes.jsx` and `vite.config.js` files and actively producing separate chunks.
+
+3. Browser console errors/warnings on major pages:
+   - From Phase 5 Playwright inspection across reachable public/auth/error/preview routes: **0 uncaught JS errors** across all 3 apps (`customer-app` logged only transient `net::ERR_ABORTED` on rapid route transitions / map tiles and Render cold-start wake-up retry banner before initial API response).
+   - Live browser console behavior on **auth-gated routes** (`/dashboard`, `/bookings`, `/earnings`, `/admin/*`): **Unverified** live in browser (no live sign-in sessions executed during audit).
+
+4. Fresh Firestore Security Rules test run (`$env:Path = "C:\Program Files\Java\jdk-21\bin;" + $env:Path; cd firestore-rules-tests; firebase emulators:exec --only firestore "npm test"`):
+   - **PASS** — **42 tests across 6 suites passed, 0 failed, 0 cancelled, 0 skipped** (`duration_ms 14920.8`).
+
+--------------------------------------------------------------------------------
+G. OTHER IMPROVEMENTS
+--------------------------------------------------------------------------------
+1. Legacy file cleanup:
+   - Verified deleted from git tree (`git show --name-status 1fe94bb`, 18 files total):
+     - `customer-app`: `ConfirmModal.jsx`, `EmptyState.jsx`, `LoadingSkeleton.jsx`, `OtpInput.jsx`, `RatingStars.jsx`, `StatusTimeline.jsx` (Note: `Navbar.jsx`, `Footer.jsx`, `BottomNavigation.jsx`, `MainLayout.jsx` intentionally retained because `AppRoutes.jsx` renders `MainLayout` for `/` and `/services`).
+     - `provider-app`: `BottomNavigation.jsx`, `ConfirmModal.jsx`, `EmptyState.jsx`, `Footer.jsx`, `LoadingSkeleton.jsx`, `Navbar.jsx`, `OtpInput.jsx`, `RatingStars.jsx`, `ActiveJobCard.jsx`, `MainLayout.jsx`.
+     - `admin-app`: `ConfirmModal.jsx`, `OtpInput.jsx`.
+   - Remaining dead files check: `0` unreferenced legacy page/UI components flagged (`NO_UI_IMPORT` = 0). One un-styled legacy file remains: `admin-app/src/components/common/ServerWakeBanner.jsx`.
+
+2. Env & docs status:
+   - `provider-app/.env.example`: Updated (`VITE_API_BASE_URL=https://localgo-services-1.onrender.com/` + `VITE_FIREBASE_*` keys).
+   - `admin-app/.env.example`: Created cleanly matching the same variable schema.
+   - `README.md`: Added `## Local development` documenting JDK 21 `PATH`, the `:8080` Spring Boot vs Firestore emulator conflict, and Vite ports `5173`/`5174`/`5175`.
+
+3. Anything changed outside the pure UI redesign scope:
+   - Backend (`backend/`): **0 logic or API contract edits** during Phases 1–7 (`6078a57` committed pre-existing backend security work from before redesign).
+   - Dependencies: Added `recharts` (`^3.11.1`) in `admin-app/package.json` (`package-lock.json` updated) for Phase 3 dashboard analytics charts.
+   - Tooling/Build: Updated all 3 `vite.config.js` (`manualChunks`) and added `scripts/package.json` + `scripts/migrate-booking-otp-secrets.mjs` for Phase 6 deployment readiness.
+
+4. TODO / FIXME / Placeholder / Mock data audit:
+   - Zero `TODO` or `FIXME` comments introduced.
+   - Legacy token check (`token.startsWith('mock-')`) remains inside `customer-app/src/context/AuthContext.jsx:15` and `provider-app/src/context/AuthContext.jsx:15`.
+   - Intentional placeholder UI / fallbacks introduced with clear labels:
+     - `LandingPage.jsx`: benchmark copy (`"Sample platform benchmark"`) when `getNearbyProviders` returns 0 providers or before GPS settles.
+     - `AdminDashboard.jsx`: `USER_GROWTH_PLACEHOLDER` line chart (`"Placeholder Data"`), client-side sampled status/service charts (`"Sampled"`), KPI footers `"No period delta endpoint"` / `"Live queue count"`.
+     - `AdminProviders.jsx`: KYC verification checklist in detail drawer (`"Placeholder"` badge).
+
+5. AdminDashboard KPI & chart data source breakdown (`admin-app/src/pages/admin/AdminDashboard.jsx`):
+   - KPI `Pending Verifications`: **Real API** (`GET /admin/dashboard` -> `pendingVerifications`), footer text `"Live queue count"` (no period delta).
+   - KPI `Verified Providers`: **Real API** (`GET /admin/dashboard` -> `verifiedProviders` / `totalProviders`), footer `"No period delta endpoint"`.
+   - KPI `Total Customers`: **Real API** (`GET /admin/dashboard` -> `totalCustomers`, `rejectedProviders`), footer `"No period delta endpoint"`.
+   - KPI `Active Bookings`: **Real API** (`GET /admin/dashboard` -> `activeBookings`) + trend computed from `GET /admin/analytics/trends?days=`.
+   - KPI `Completed Jobs`: **Real API** (`GET /admin/dashboard` -> `completedBookings` / `totalBookings`) + trend computed from `GET /admin/analytics/trends`.
+   - KPI `Realized Revenue`: **Real API** (`GET /admin/dashboard` -> `totalRealizedRevenue`) + trend computed from `GET /admin/analytics/trends`.
+   - Chart 1 `Revenue AreaChart`: **Real API** (`GET /admin/analytics/trends?days=7|30|90`, badge `Live API`).
+   - Chart 2 `Bookings by Status Donut`: **Derived client-side from Real API** (`GET /admin/bookings?status=ALL&limit=100` — sampled from latest 100 bookings, not a full database aggregate).
+   - Chart 3 `Bookings by Service BarChart`: **Derived client-side from Real API** (`GET /admin/bookings?status=ALL&limit=100` — labeled `"Sampled"`, no dedicated backend aggregate endpoint).
+   - Chart 4 `New Users Growth LineChart`: **Placeholder** (`USER_GROWTH_PLACEHOLDER` static series, explicitly badged `"Placeholder Data"`, because no `/admin/analytics/users-trend` endpoint exists).
+
+--------------------------------------------------------------------------------
+H. DEPLOYMENT READINESS
+--------------------------------------------------------------------------------
+1. Ordered deploy checklist in `LOCALGO_PROJECT_ANALYSIS.txt`:
+   - Section `(h)` of `WEBSITE UI REDESIGN REPORT` (lines `1020–1033`) contains a checklist, though its order should be tightened for production safety (**Backend first, then Data Migration + Firestore Rules, then Vercel Frontends**):
+     1. Merge `ui-website-redesign` PR into `main`.
+     2. Wait for Render backend deployment from `main` to go healthy (with `FIREBASE_CREDENTIALS_PATH`/`JSON`, `APP_FIREBASE_PROJECT_ID`, `DEMO_PROVIDER_PASSWORD`, `CORS_ALLOWED_ORIGINS`, mail keys). **Backend must deploy BEFORE enforcing new `firestore.rules`**, because the old backend (`2ddd4d1`) didn't isolate `startOtp` into `bookings/{id}/secrets/otp` or separate `provider_private/{id}`.
+     3. Run `node scripts/migrate-booking-otp-secrets.mjs` (dry-run) and then `--apply` so pre-existing booking docs move inline `startOtp` to `bookings/{id}/secrets/otp`. (Note: any legacy `providers/{id}` docs still containing non-null `email`/`phone` will also be blocked by `hasNoSensitiveProviderFields()` in `firestore.rules` unless cleaned up/migrated or only fetched through backend REST endpoints.)
+     4. Deploy Firestore rules: `firebase deploy --only firestore:rules`.
+     5. Verify Vercel rebuilds for `customer-app`, `provider-app`, and `admin-app` and run end-to-end smoke tests.
+
+2. `startOtp` migration status:
+   - Migration script exists and was syntax-checked (`node --check scripts/migrate-booking-otp-secrets.mjs` exited `0`): Yes, needed for any pre-existing production booking docs created before commit `6078a57` so assigned providers cannot read plaintext `startOtp` via `bookings/{id}` client listener and customers still see their `startOtp`. Script uses dry-run by default and `--apply` for writes.
+
+3. Required environment variables per service:
+   - Render (`backend/` — spring boot):
+     - `FIREBASE_CREDENTIALS_PATH` / `APP_FIREBASE_credential` (`/etc/secrets/...json`) or `FIREBASE_CREDENTIALS_JSON` (Required)
+     - `APP_FIREBASE_PROJECT_ID` (default `localgo-824dd`)
+     - `DEMO_PROVIDER_PASSWORD` (optional; skips demo account Auth seeding if unset)
+     - `BREVO_API_KEY` / `RESEND_API_KEY` / `EMAIL_WEBHOOK_URL` or `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM` (for OTP emails)
+     - `CORS_ALLOWED_ORIGINS` (comma-separated custom frontend URLs if using custom Vercel domains)
+   - Vercel Projects (`customer-app`, `provider-app`, `admin-app` — each needs):
+     - `VITE_API_BASE_URL` (e.g. `https://localgo-services-1.onrender.com/`)
+     - `VITE_FIREBASE_API_KEY`
+     - `VITE_FIREBASE_AUTH_DOMAIN`
+     - `VITE_FIREBASE_PROJECT_ID`
+     - `VITE_FIREBASE_STORAGE_BUCKET`
+     - `VITE_FIREBASE_MESSAGING_SENDER_ID`
+     - `VITE_FIREBASE_APP_ID`
+     - `VITE_FIREBASE_MEASUREMENT_ID` (optional analytics ID; present in `.env.example`)
+
+--------------------------------------------------------------------------------
+I. TOP REMAINING PROBLEMS (PRIORITIZED)
+--------------------------------------------------------------------------------
+1. [High] `ui-website-redesign` is not yet merged to `main`, and Render (`backend`) + Vercel (`main` prod) + `firestore.rules` have not been deployed: New UI and security fixes are invisible on production URLs until deployed in order (`main` merge -> Render -> OTP migration -> Firestore rules -> Vercel). Files: Git branch `main` vs `ui-website-redesign`, `firestore.rules`, `scripts/migrate-booking-otp-secrets.mjs`.
+2. [High] Authenticated workspace screens were not verified live in a real browser session: Inner customer booking creation/tracking, provider GO ONLINE / OTP verification, and admin KPI/approval drawers were checked only via Vite production compilation and unauthenticated redirects, not live end-to-end Firebase sessions. Files: `customer-app/src/pages/customer/*`, `provider-app/src/pages/provider/*`, `admin-app/src/pages/admin/*`.
+3. [Medium] Mobile sticky CTA bar overlaps `BottomNav` at `768px` tablet width: `ProviderDetailPage.jsx:561` (`customer-app`) and `ProviderJobDetailPage.jsx:605` (`provider-app`) hide bottom padding clearance at `md:bottom-0` (`768px`), whereas `BottomNav` stays rendered up to `< lg` (`1024px`). Files: `customer-app/src/pages/customer/ProviderDetailPage.jsx`, `provider-app/src/pages/provider/ProviderJobDetailPage.jsx`.
+4. [Medium] Missing backend analytics & KYC endpoints force client sampling/placeholders on Admin Console: New User Growth (`AdminDashboard.jsx`), KPI period deltas, Bookings-by-Service/Status full counts, and KYC file review (`AdminProviders.jsx`) cannot show full server aggregates until backend endpoints are built. Files: `admin-app/src/pages/admin/AdminDashboard.jsx`, `admin-app/src/pages/admin/AdminProviders.jsx`, `backend/src/main/java/com/localgo/service/AdminService.java`.
+5. [Medium] `provider-app` Recharts charts break theme harmony in Light Mode: `ProviderDashboard.jsx:385` and `ProviderEarnings.jsx:237` hardcode dark grid/tooltip colors (`stroke="#2a2a33"`, `backgroundColor: "#0B0B0F"`) without reading `isDark` from `ThemeContext`. Files: `provider-app/src/pages/provider/ProviderDashboard.jsx`, `provider-app/src/pages/provider/ProviderEarnings.jsx`.
+6. [Medium] `admin-app/src/components/common/ServerWakeBanner.jsx` retains old `slate-900`/`blue-400` styling: Only non-UI file across all 3 apps still using legacy `slate-*`/`blue-*` brand styling instead of `brand-ink`/`brand-yellow`. File: `admin-app/src/components/common/ServerWakeBanner.jsx`.
+7. [Low] `docs/screenshots/` lacks `1024px` and `768px` captures, and `customer-app/providers-1440.png` shows skeleton cards mid-fetch: Visual archive covers `1440px` and `390px` public routes only. Files: `docs/screenshots/`.
+8. [Low] `admin-app` list pages (`AdminProviders`, `AdminUsers`, `AdminBookings`, `AdminReviews`) rely on transient toasts instead of persistent `<ErrorState onRetry />` cards if an initial API call fails. Files: `admin-app/src/pages/admin/Admin*.jsx`.
+9. [Low] Minor UI component drift across the 3 `src/components/ui/` copies (`Avatar.jsx` missing `w-fit self-start sm:self-auto` in provider/admin; `ConfirmDialog.jsx` missing `children` slot in provider/admin; `BottomSheet.jsx` drawer width `440px` vs `480px`). Files: `*/src/components/ui/`.
+10. [Low] Minor UI copy/polish items: `map-1440.png` / `map-390.png` display `"1 pros within 15 km"` pluralization, landing header location pill truncates `"Your L..."` tightly on `390px`, and `text-gray-400` chart footnotes sit slightly below 4.5:1 AA contrast on white. Files: `customer-app/src/pages/customer/MapPage.jsx`, `customer-app/src/components/common/Navbar.jsx`, `admin-app/src/pages/admin/AdminDashboard.jsx`.
+
+--------------------------------------------------------------------------------
+J. HONEST SELF-ASSESSMENT
+--------------------------------------------------------------------------------
+1. Current ratings (1-10) vs "professional website like Uber/Rapido/Urban Company":
+   - `customer-app`: **8.0 / 10** — Genuine full-width multi-column website layouts (`max-w-7xl`), crisp mega-menu header, dark architectural hero + floating booking card, 3-pane desktop map/filters, and clean OTP/tracking screens. Kept from a 10 by a few visual polish rough edges (`"1 pros"` copy, tight `390px` location pill, `providers-1440.png` initial Render cold-start latency, and `bottom-16 md:bottom-0` tablet CTA gap).
+   - `provider-app`: **8.0 / 10** — Looks like a real dark SaaS dispatch partner console (`240px` sidebar, persistent GO ONLINE status, 10-min request timers, master-detail active job console, Recharts earnings analytics). Kept from a 10 by hardcoded dark Recharts styling in Light Mode, the `768px` CTA overlap risk, and unverified live-session visual screenshots for authenticated partner views.
+   - `admin-app`: **7.5 / 10** — Dramatic jump from plain legacy tables into a structured dark-sidebar ops console with charts, approval/rejection modals, review undo workflow, and drawers. Kept from a 10 by un-migrated `ServerWakeBanner.jsx`, reliance on toast-only error handling on 4 table pages, and backend data gaps forcing sampled/placeholder chart panels.
+
+2. Five highest-impact remaining UI improvements:
+   1. Run authenticated end-to-end visual QA & archive loaded-state screenshots (including replacing the skeleton-state `providers-1440.png` capture and adding `1024px`/`768px` captures across all logged-in dashboards).
+   2. Fix the `md:bottom-0` -> `lg:bottom-0` sticky mobile action bar breakpoint on `ProviderDetailPage.jsx` (`customer-app`) and `ProviderJobDetailPage.jsx` (`provider-app`) so `768px` tablet view never overlaps `BottomNav`.
+   3. Align `provider-app` Recharts grids/tooltips cleanly to `isDark` in `ProviderDashboard.jsx` & `ProviderEarnings.jsx` so Light Mode looks as polished as Dark Mode.
+   4. Replace `ServerWakeBanner.jsx` `slate-*`/`blue-*` classes in `admin-app` with `brand-ink`/`brand-yellow`, and add inline `<ErrorState onRetry />` states to `AdminProviders`, `AdminUsers`, `AdminBookings`, and `AdminReviews`.
+   5. Replace remaining `New Users Growth` / `KYC` placeholders and client-side `100`-booking chart sampling with dedicated lightweight Spring Boot `/admin/analytics/*` aggregate endpoints.
+
+================================================================================
