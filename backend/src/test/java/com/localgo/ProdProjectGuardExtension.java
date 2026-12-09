@@ -6,6 +6,7 @@ import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -39,29 +40,25 @@ public class ProdProjectGuardExtension implements BeforeAllCallback {
                 .map(String::toLowerCase)
                 .collect(Collectors.toSet());
 
-        String resolvedProjectId = resolveProjectId();
-        if (resolvedProjectId != null && prodIds.contains(resolvedProjectId.trim().toLowerCase())) {
-            throw new AssertionError(
-                    "SAFETY GUARD: Refusing to run non-@Tag(\"live\") test '" + testClass.getSimpleName() +
-                    "' against protected Firebase project '" + resolvedProjectId + "'. " +
-                    "Use FIRESTORE_EMULATOR_HOST and APP_FIREBASE_PROJECT_ID=localgo-test-emulator."
-            );
-        }
-    }
-
-    private String resolveProjectId() {
+        List<String> candidates = new java.util.ArrayList<>();
+        candidates.add(System.getProperty("app.firebase.project-id"));
+        candidates.add(System.getenv("APP_FIREBASE_PROJECT_ID"));
+        candidates.add(System.getenv("GOOGLE_CLOUD_PROJECT"));
+        candidates.add(System.getenv("GCLOUD_PROJECT"));
         if (!FirebaseApp.getApps().isEmpty()) {
-            String appProjectId = FirebaseApp.getInstance().getOptions().getProjectId();
-            if (appProjectId != null && !appProjectId.isBlank()) {
-                return appProjectId;
+            candidates.add(FirebaseApp.getInstance().getOptions().getProjectId());
+        }
+
+        for (String resolvedProjectId : candidates) {
+            if (resolvedProjectId != null && !resolvedProjectId.isBlank()
+                    && prodIds.contains(resolvedProjectId.trim().toLowerCase())) {
+                throw new AssertionError(
+                        "SAFETY GUARD: Refusing to run non-@Tag(\"live\") test '" + testClass.getSimpleName() +
+                        "' against protected Firebase project '" + resolvedProjectId + "'. " +
+                        "Use FIRESTORE_EMULATOR_HOST and APP_FIREBASE_PROJECT_ID=localgo-test-emulator."
+                );
             }
         }
-        return firstNonBlank(
-                System.getProperty("app.firebase.project-id"),
-                System.getenv("APP_FIREBASE_PROJECT_ID"),
-                System.getenv("GOOGLE_CLOUD_PROJECT"),
-                System.getenv("GCLOUD_PROJECT")
-        );
     }
 
     private static String firstNonBlank(String... values) {

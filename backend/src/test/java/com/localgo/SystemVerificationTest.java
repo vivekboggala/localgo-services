@@ -207,7 +207,7 @@ public class SystemVerificationTest {
         bookingReq.setLatitude(17.3860);
         bookingReq.setLongitude(78.4870);
         bookingReq.setAddress("Test Address");
-        bookingReq.setScheduledDate(today); // Valid for request
+        bookingReq.setScheduledDate(today.plusDays(1)); // Valid future slot in IST
         bookingReq.setScheduledTime(LocalTime.of(14, 0));
         bookingReq.setPaymentMethod("UPI");
         bookingReq.setAmount(850.0); // 850 INR = 85000 paise

@@ -980,3 +980,212 @@ F. UNVERIFIED ITEMS & EXACT MANUAL CHECKS
    - Manual check: Sign in to all 3 deployed apps and walk through booking, Start
      OTP, UPI/Cash payment, review, and admin verification flows.
 ================================================================================
+
+
+================================================================================
+11. RISK FIX REPORT
+Generated: 2026-12-09 14:49 IST
+Branch: fix/risk-hardening
+================================================================================
+
+A. RISK REGISTER STATUS (R01-R22)
+--------------------------------------------------------------------------------
+ID  | Status              | Commit  | Summary of Resolution / Remaining Action
+----|---------------------|---------|-------------------------------------------------------------
+R01 | Partially fixed /   | 01817da | Moved local key out of `backend/src/main/resources/`, added
+    | Needs manual action |         | `.dockerignore`, hardened `Dockerfile`, removed test ref.
+    |                     |         | Manual action: rotate key `274cd5adb8` in GCP Console.
+R02 | Fixed               | 01817da | Added `*.pem`, `*.p12`, `*.jks`, `*.key`, `*-credentials.json`
+    |                     |         | to `.gitignore` and `backend/.dockerignore`.
+R03 | Needs manual action | 4adc447 | `firestore.rules` & `firestore.indexes.json` updated & tested
+    |                     |         | on emulator; `firebase deploy` intentionally not run yet.
+R04 | Fixed               | 4adc447 | Audited all backend queries: `(role, __name__)` & `(status,
+    |                     |         | __name__)` use single-field auto-indexes (not added); added
+    |                     |         | `(cancelledBy, status)` and `(providerId, status, paymentStatus)`
+    |                     |         | on `bookings` to `firestore.indexes.json`.
+R05 | Fixed               | 067da30 | Removed whole-collection `providers` `onSnapshot` from
+    |                     |         | `customer-app/src/hooks/useLiveSync.js`; replaced with REST
+    |                     |         | polling + targeted `provider_presence/{id}` / `bookings/{id}`.
+R06 | Fixed               | 01817da | Added JUnit 5 `ProdProjectGuardExtension` refusing `localgo-824dd`
+    |                     |         | unless `@Tag("live")` (excluded in Surefire), `test` profile
+    |                     |         | emulator defaults, and CI emulator step.
+R07 | Fixed               | 01817da | Gated `DispatchService`, `StuckBookingMonitorService`, and
+    |                     |         | `ProviderStatsService` behind `@ConditionalOnProperty` (`false`
+    |                     |         | by default) using `ObjectProvider`; kept booking expiry job.
+R08 | Fixed               | 01817da | Added `app.seed.enabled` (default `false`), `isDemo=true` on
+    |                     |         | seeded providers, `app.demo.visible` exclusion, and separate
+    |                     |         | `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`.
+R09 | Fixed               | 6455e3d | Added `@DecimalMax("50000.00")`, `app.booking.max-extra-paise`,
+    |                     |         | `startingPrice` bounds, text `@Size` bounds, `limit <= 100`.
+R10 | Fixed               | 6455e3d | Enforced 12-char alphanumeric UTR regex + transactional
+    |                     |         | `payment_utrs/{utr}` uniqueness marker (stopgap until gateway).
+R11 | Fixed               | 6455e3d | Wrapped `updateBookingStatus`, `submitPaymentSelection`,
+    |                     |         | `confirmCashReceived`, `cancelBooking`, and `createReview` in
+    |                     |         | Firestore transactions with explicit transition table (`409`).
+R12 | Fixed               | 6455e3d | Validated `scheduledDate` + `scheduledTime` against `Asia/Kolkata`
+    |                     |         | using injectable `Clock`; UTC-millis expiry; `IST_ZONE` output.
+R13 | Fixed               | 6455e3d | Reviews require `COMPLETED` + submitted/confirmed payment; added
+    |                     |         | self-booking block, offline/radius checks, per-user caps (`3`
+    |                     |         | concurrent `REQUESTED`, `5` cancellations / 24h), auth hardening.
+R14 | Fixed               | 8a8d781 | Moved `customerPhone` & exact address/coords to
+    |                     |         | `bookings/{id}/private/contact` (readable by customer, and by
+    |                     |         | provider only at `ACCEPTED`+), dual-read fallback, migration.
+R15 | Fixed               | 8a8d781 | Rounded public `providers/{id}` coords (~500m) + precision-6
+    |                     |         | geohash; kept exact coords/address/`upiId` in `provider_private`;
+    |                     |         | exposed `providerUpiId` to customer only when `COMPLETED`.
+R16 | Fixed               | 8837834 | Removed default `*.vercel.app` wildcard from `CorsConfig`;
+    |                     |         | gated behind `app.cors.allow-preview=true` (default `false`).
+R17 | Fixed               | 067da30 | Added `server.forward-headers-strategy=framework`, Caffeine TTL
+    |                     |         | cache (`15m`, max `10,000`), lazy expiry on read, `/actuator/health`.
+R18 | Fixed               | 067da30 | Heartbeat interval 25s -> 60s with 45s write debounce, 90s server
+    |                     |         | TTL, moved presence to `provider_presence/{id}`, scoped `useLiveSync`.
+R19 | Fixed               | 8837834 | Removed plaintext password from `sessionStorage`, removed legacy
+    |                     |         | mock-token/localStorage token caching, use `getIdToken()`.
+R20 | Fixed               | 8837834 | Built `ProviderMap` `L.divIcon` via DOM APIs + `https://` check.
+R21 | Partially fixed     | 8837834 | Ran `npm audit fix` (without `--force`) in all 3 apps: 14 -> 13
+    |                     |         | vulns (7 mod, 6 high remain; require major Firebase/Router/Vite).
+R22 | Fixed /             | 4adc447 | Standardized all 3 migration scripts on `--apply --project=<id>`,
+    | Needs manual action |         | 5s wait, `--limit`, `--after`; verified dry-run on emulator.
+    |                     |         | Manual action: enable GCP Firestore PITR & export backup.
+
+
+B. NEW PROPERTIES AND ENVIRONMENT VARIABLES (NAMES & DEFAULTS ONLY)
+--------------------------------------------------------------------------------
+- `app.dispatch.enabled` (`APP_DISPATCH_ENABLED`): `false`
+- `app.stuck-monitor.enabled` (`APP_STUCK_MONITOR_ENABLED`): `false`
+- `app.provider-stats.enabled` (`APP_PROVIDER_STATS_ENABLED`): `false`
+- `app.seed.enabled` (`APP_SEED_ENABLED`): `false` (`true` in `dev` profile)
+- `app.demo.visible` (`APP_DEMO_VISIBLE`): `false` (`true` in `dev` profile)
+- `app.seed.admin-email` (`ADMIN_BOOTSTRAP_EMAIL`): empty
+- `app.seed.admin-password` (`ADMIN_BOOTSTRAP_PASSWORD`): empty
+- `PROD_PROJECT_IDS` (`prod.project.ids`): `localgo-824dd`
+- `app.booking.max-extra-paise` (`APP_BOOKING_MAX_EXTRA_PAISE`): `5000000`
+- `app.booking.max-concurrent-requested` (`APP_BOOKING_MAX_CONCURRENT_REQUESTED`): `3`
+- `app.booking.max-cancellations-24h` (`APP_BOOKING_MAX_CANCELLATIONS_24H`): `5`
+- `app.payment.utr-regex` (`APP_PAYMENT_UTR_REGEX`): `^[A-Za-z0-9]{12}$`
+- `server.forward-headers-strategy`: `framework`
+- `management.endpoints.web.exposure.include`: `health`
+- `management.endpoint.health.show-details`: `never`
+- `app.cors.allow-preview` (`APP_CORS_ALLOW_PREVIEW`): `false`
+- `app.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`): empty
+
+
+C. BEHAVIOR CHANGES AFFECTING USERS OR FRONTENDS
+--------------------------------------------------------------------------------
+1. Demo providers (`isDemo=true`) are hidden from nearby search, profile lookup,
+   booking creation, and favorites unless `APP_DEMO_VISIBLE=true`.
+2. Booking creation enforces `Asia/Kolkata` future slots, rejects self-booking,
+   offline providers, and out-of-radius addresses, and caps pending `REQUESTED`
+   bookings (`3`) and 24h cancellations (`5`).
+3. Invalid status/payment/review transitions return HTTP `409 Conflict`; double
+   `confirm-cash` and resubmitting payment after `PAID` are rejected (`409`).
+4. UPI payments require a 12-char alphanumeric UTR (`payment_utrs/{utr}` unique
+   marker); reviews require `COMPLETED` + submitted or confirmed payment.
+5. `REQUESTED` bookings hide `customerPhone` and exact `address`/`lat`/`lng` from
+   providers until `ACCEPTED`; `providerUpiId` is exposed to customer only at
+   `COMPLETED`; public provider map pins show ~500m approximate coordinates.
+6. Signup `/verify-email` no longer saves passwords in `sessionStorage`; reloading
+   the tab prompts the user to re-enter their password.
+7. Firebase Auth users without a `users/{uid}` Firestore document now receive
+   `401 Unauthorized` on all protected endpoints (auto-provisioning removed).
+
+
+D. API & FIRESTORE DOCUMENT SHAPE CHANGES
+--------------------------------------------------------------------------------
+- `providers/{id}`: added `isDemo` (boolean), `serviceArea`, `city`; coordinates
+  rounded to ~500m (`0.005` deg), `geohash` truncated to precision 6; `email`,
+  `phone`, `address`, `upiId` nulled/excluded.
+- `provider_private/{id}`: now stores `email`, `phone`, `address`, `upiId`,
+  exact `latitude`, exact `longitude`, exact 12-char `geohash`.
+- `provider_presence/{id}` (NEW collection): `providerId`, `available`,
+  `manualOffline`, `lastActiveAt` (public read, backend-only write).
+- `bookings/{id}`: added `areaLabel`, `approximateDistanceKm`, `cancelledAt`;
+  `customerPhone` & `address` nulled on main doc, `latitude`/`longitude` rounded.
+- `bookings/{id}/private/contact` (NEW subcollection doc): `customerId`,
+  `providerId`, `customerPhone`, `address`, `latitude`, `longitude`, `city`,
+  `state`, `postalCode`, `createdAt`.
+- `payment_utrs/{utr}` (NEW collection): `utr`, `bookingId`, `customerId`,
+  `createdAt` (stopgap uniqueness marker).
+- `BookingResponse`: added `providerUpiId` (populated only for customer when
+  `COMPLETED`), `areaLabel`, `distanceKm`.
+- `ProviderResponse`: added `isDemo`.
+- `GET /actuator/health`: exposed publicly (`{"status":"UP"}`, no details).
+
+
+E. LISTENER & FIRESTORE QUERIES REPORT
+--------------------------------------------------------------------------------
+1. `customer-app/src/hooks/useLiveSync.js` Before vs After:
+   - Before: `onSnapshot(collection(db, 'providers'))` on discovery/map pages
+     (1 whole-collection listener per tab, firing on every 25s provider heartbeat
+     -> ~144 full-collection fan-out events/hr * N providers = thousands of
+     reads/hr per connected customer).
+   - After: 0 whole-collection listeners on discovery/map pages; uses REST
+     polling every 45s paused when tab is hidden (`visibilitychange`). Targeted
+     single-doc `onSnapshot` ONLY on `provider_presence/{providerId}` or
+     `bookings/{bookingId}` when viewing a specific provider/booking (~1 listener,
+     <= ~60-120 doc reads/hr while actively viewing a single provider/booking).
+2. Firestore Indexes Audit:
+   - Composite indexes needed in `firestore.indexes.json`:
+     `bookings (providerId, scheduledDate, status)`, `(providerId, status)`,
+     `(providerId, status, paymentStatus)`, `(providerId, status, paymentStatus,
+     scheduledDate)`, `(customerId, status)`, `(cancelledBy, status)`,
+     `(customerId, createdAt DESC)`, `(providerId, createdAt DESC)`;
+     `reviews (providerId, createdAt DESC)`; `notifications (userId, createdAt DESC)`,
+     `(userId, read)`; plus dormant-feature indexes (`dispatch_offers (status,
+     expiresAt)`, `providers (verificationStatus, available)`).
+   - Queries needing NO composite index: `users (email)`, `users (role, __name__)`,
+     `bookings (status, __name__)`, `bookings (customerId)`, `bookings (status)`,
+     `bookings (createdAt DESC)`, `bookings (scheduledDate >=)`, `bookings (serviceId)`,
+     `providers (geohash range)`, `favorites (customerId)`, `reviews (providerId)`.
+
+
+F. ROLLOUT ORDER FOR MIGRATIONS
+--------------------------------------------------------------------------------
+1. Export Firestore backup + enable PITR in GCP Console.
+2. Deploy updated Spring Boot backend (supports dual-read/dual-write for both old
+   and new formats).
+3. Run all 3 migration scripts in dry-run, then `--apply --project=localgo-824dd`:
+   `migrate-booking-otp-secrets.mjs`, `migrate-provider-private-fields.mjs`,
+   `migrate-booking-contact-private.mjs`.
+4. Deploy `firestore.rules` & `firestore.indexes.json` (`firebase deploy --only
+   firestore:rules,firestore:indexes`).
+5. Deploy `customer-app`, `provider-app`, and `admin-app` on Vercel.
+
+
+G. PHASE 6 VERIFICATION RESULTS (EMULATOR ONLY)
+--------------------------------------------------------------------------------
+- Backend (`mvn -B test` under Firestore Emulator): 57 tests run, 0 failures,
+  0 errors, 0 skipped (`@Tag("live")` excluded).
+  New tests added: Phase 0 (5 tests: `FeatureFlagsContextTest`,
+  `DemoProviderExclusionTest`, `ProdProjectGuardExtensionTest` x2, `DataSeederTest`
+  additions); Phase 1 (15 tests across `Phase1IntegrityAndTransactionsTest` &
+  `Phase1AbuseAndAuthTest`); Phase 2 (2 tests in `Phase2PrivacyTest`);
+  Phase 3 (4 tests in `Phase3ScalabilityTest`); Phase 4 (1 added in `CorsConfigTest`).
+- Firestore Security Rules (`firebase emulators:exec --only firestore "npm test"`):
+  45 tests in 6 suites — 45 passed, 0 failed, 0 skipped (+2 new tests for
+  `bookings/{id}/private/contact` and `provider_presence/{id}`, plus expanded
+  `address`/`upiId` check).
+- Frontend builds (`npm run build`): `customer-app` PASSED, `provider-app` PASSED,
+  `admin-app` PASSED.
+- Migration dry-runs on seeded Firestore Emulator (`verify-migrations-emulator.mjs`):
+  All 3 scripts exited 0 (2 scanned, 1 clean, 1 to migrate each).
+
+
+H. REMAINING RISKS & UNVERIFIED ITEMS (EXACT MANUAL CHECKS)
+--------------------------------------------------------------------------------
+1. GCP service-account key `274cd5adb8` rotation: Needs manual action.
+   - Manual check: GCP Console -> IAM & Admin -> Service Accounts -> create new key,
+     update `FIREBASE_CREDENTIALS_JSON` on Render, delete key `274cd5adb8`.
+2. Production Render & Vercel deployment & env vars: Unverified.
+   - Manual check: Verify `CORS_ALLOWED_ORIGINS`, `APP_CORS_ALLOW_PREVIEW=false`,
+     `APP_SEED_ENABLED=false`, `APP_DEMO_VISIBLE=false`, `DEV_OTP_LOGGING=false`,
+     and configure free uptime ping to `GET /actuator/health`.
+3. Live Firestore backup, PITR, rules/index deploy, and migration `--apply`:
+   Unverified.
+   - Manual check: Follow Section 8B / Section 11F in order; run dry-runs first.
+4. Remaining 13 npm audit advisories (7 moderate, 6 high) in `firebase`,
+   `react-router-dom`, and `vite`: require breaking major-version upgrades.
+5. Logged-in browser E2E flows across all 3 apps: Unverified in live browser.
+   - Manual check: Sign in to all 3 deployed apps after rollout and verify signup
+     OTP, booking privacy masking, Start OTP, 12-char UTR payment, and review flow.
+================================================================================
