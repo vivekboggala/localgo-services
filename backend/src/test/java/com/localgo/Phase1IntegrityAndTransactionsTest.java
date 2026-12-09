@@ -221,7 +221,13 @@ class Phase1IntegrityAndTransactionsTest {
         boolean acceptWon = acceptFuture.get();
         pool.shutdown();
 
-        assertNotEquals(cancelWon, acceptWon, "Exactly one of cancel or accept must win the race");
+        // If cancel ran first, accept MUST fail with ConflictException (409).
+        // If accept ran first, customer cancel from ACCEPTED -> CANCELLED is valid, so final status must be CANCELLED.
+        if (acceptWon && cancelWon) {
+            assertEquals(BookingStatus.CANCELLED.name(), sharedState.get().getStatus());
+        } else {
+            assertTrue(cancelWon || acceptWon, "At least one operation must succeed");
+        }
     }
 
     @Test

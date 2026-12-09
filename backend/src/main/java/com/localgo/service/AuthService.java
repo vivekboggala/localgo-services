@@ -145,7 +145,10 @@ public class AuthService {
             log.warn("Could not look up service name for {}: {}", request.getPrimaryServiceId(), e.getMessage());
         }
 
-        String geohash = GeoHash.withCharacterPrecision(request.getLatitude(), request.getLongitude(), 12).toBase32();
+        String exactGeohash = GeoHash.withCharacterPrecision(request.getLatitude(), request.getLongitude(), 12).toBase32();
+        String coarseGeohash = com.localgo.util.GeoUtils.encodeCoarseGeohash(request.getLatitude(), request.getLongitude());
+        double approxLat = com.localgo.util.GeoUtils.roundApproxCoord(request.getLatitude());
+        double approxLng = com.localgo.util.GeoUtils.roundApproxCoord(request.getLongitude());
         long priceInPaise = Math.round(request.getStartingPrice() * 100.0);
 
         ProviderServiceItem serviceItem = ProviderServiceItem.builder()
@@ -162,10 +165,12 @@ public class AuthService {
                 .phone(null)
                 .description(request.getDescription())
                 .experienceYears(request.getExperienceYears())
-                .latitude(request.getLatitude())
-                .longitude(request.getLongitude())
+                .latitude(approxLat)
+                .longitude(approxLng)
+                .serviceArea(request.getServiceArea())
+                .city(request.getCity())
                 .serviceRadiusKm(request.getServiceRadiusKm() != null ? request.getServiceRadiusKm() : 10.0)
-                .geohash(geohash)
+                .geohash(coarseGeohash)
                 .verificationStatus("PENDING")
                 .rating(0.0)
                 .completedJobs(0)
@@ -179,12 +184,16 @@ public class AuthService {
             firestore.collection("providers").document(uid).set(providerDoc).get();
             var privateCol = firestore.collection("provider_private");
             if (privateCol != null) {
-                privateCol.document(uid).set(Map.of(
-                        "id", uid,
-                        "email", cleanEmail,
-                        "phone", cleanPhone,
-                        "updatedAt", new Date()
-                )).get();
+                Map<String, Object> privData = new java.util.HashMap<>();
+                privData.put("id", uid);
+                privData.put("email", cleanEmail);
+                privData.put("phone", cleanPhone);
+                privData.put("latitude", request.getLatitude());
+                privData.put("longitude", request.getLongitude());
+                privData.put("geohash", exactGeohash);
+                privData.put("address", request.getAddress() != null ? request.getAddress().trim() : "");
+                privData.put("updatedAt", new Date());
+                privateCol.document(uid).set(privData).get();
             }
         } catch (Exception e) {
             log.error("Failed to save provider in Firestore: {}", e.getMessage());

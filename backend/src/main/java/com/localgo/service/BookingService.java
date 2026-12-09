@@ -218,13 +218,23 @@ public class BookingService {
                 }
                 providerName = providerDoc.getString("name");
 
-                // Always read provider phone from provider_private/{id} first (never rely on public providers/{id})
+                // Always read provider phone & exact coordinates from provider_private/{id} first
+                Double providerExactLat = null;
+                Double providerExactLng = null;
                 try {
                     var privateCol = firestore.collection("provider_private");
                     if (privateCol != null) {
                         var privateDoc = transaction.get(privateCol.document(request.getProviderId())).get();
-                        if (privateDoc != null && privateDoc.exists() && privateDoc.getString("phone") != null) {
-                            providerPhone = privateDoc.getString("phone");
+                        if (privateDoc != null && privateDoc.exists()) {
+                            if (privateDoc.getString("phone") != null) {
+                                providerPhone = privateDoc.getString("phone");
+                            }
+                            if (privateDoc.contains("latitude") && privateDoc.getDouble("latitude") != null) {
+                                providerExactLat = privateDoc.getDouble("latitude");
+                            }
+                            if (privateDoc.contains("longitude") && privateDoc.getDouble("longitude") != null) {
+                                providerExactLng = privateDoc.getDouble("longitude");
+                            }
                         }
                     }
                     if (providerPhone == null || providerPhone.isBlank()) {
@@ -251,11 +261,15 @@ public class BookingService {
                         || (clock.millis() - p.getLastSeenAt()) > ProviderService.PRESENCE_TIMEOUT_MS) {
                     throw new BadRequestException("Selected provider is currently offline.");
                 }
-                if (p.getLatitude() != null && p.getLongitude() != null
+                Double effectiveProvLat = providerExactLat != null ? providerExactLat : p.getLatitude();
+                Double effectiveProvLng = providerExactLng != null ? providerExactLng : p.getLongitude();
+                Double approxDistanceKm = null;
+                if (effectiveProvLat != null && effectiveProvLng != null
                         && request.getLatitude() != null && request.getLongitude() != null) {
                     double distKm = GeoUtils.haversineDistanceKm(
                             request.getLatitude(), request.getLongitude(),
-                            p.getLatitude(), p.getLongitude());
+                            effectiveProvLat, effectiveProvLng);
+                    approxDistanceKm = Math.round(distKm * 10.0) / 10.0;
                     double maxRadius = p.getServiceRadiusKm() != null ? p.getServiceRadiusKm() : 10.0;
                     if (distKm > maxRadius) {
                         throw new BadRequestException(
@@ -285,23 +299,26 @@ public class BookingService {
                     }
                 } catch (Exception ignored) {}
 
-                // 5. Create new booking doc atomically and isolate startOtp in customer-only secrets subcollection
+                // 5. Create new booking doc atomically; isolate startOtp in secrets/otp and customer contact in private/contact
                 String startOtp = String.valueOf(1000 + secureRandom.nextInt(9000));
+                String areaLabel = buildCoarseAreaLabel(request);
                 DocumentReference newDocRef = firestore.collection("bookings").document();
                 BookingDoc newBooking = BookingDoc.builder()
                         .id(newDocRef.getId())
                         .customerId(customerId)
                         .customerName(customerName)
-                        .customerPhone(customerPhone)
+                        .customerPhone(null)
                         .providerId(request.getProviderId())
                         .providerName(providerName)
-                        .providerPhone("")
+                        .providerPhone(providerPhone)
                         .serviceId(request.getServiceId())
                         .serviceName(serviceName)
                         .description(request.getDescription())
-                        .latitude(request.getLatitude())
-                        .longitude(request.getLongitude())
-                        .address(request.getAddress())
+                        .latitude(request.getLatitude() != null ? GeoUtils.roundApproxCoord(request.getLatitude()) : null)
+                        .longitude(request.getLongitude() != null ? GeoUtils.roundApproxCoord(request.getLongitude()) : null)
+                        .address(null)
+                        .areaLabel(areaLabel)
+                        .approximateDistanceKm(approxDistanceKm)
                         .scheduledDate(requestedDateStr)
                         .scheduledTime(reqStart.toString())
                         .estimatedDurationMins(reqDuration)
@@ -323,7 +340,27 @@ public class BookingService {
                         "startOtp", startOtp,
                         "createdAt", Date.from(clock.instant())
                 ));
-                return mapToResponse(newBooking, customerEmail, true, startOtp);
+                var privateSubCol = newDocRef.collection("private");
+                if (privateSubCol != null) {
+                    Map<String, Object> contactData = new HashMap<>();
+                    contactData.put("customerId", customerId);
+                    contactData.put("providerId", request.getProviderId());
+                    contactData.put("customerPhone", customerPhone != null ? customerPhone : "");
+                    contactData.put("address", request.getAddress() != null ? request.getAddress() : "");
+                    contactData.put("latitude", request.getLatitude());
+                    contactData.put("longitude", request.getLongitude());
+                    contactData.put("city", request.getCity() != null ? request.getCity() : "");
+                    contactData.put("state", request.getState() != null ? request.getState() : "");
+                    contactData.put("postalCode", request.getPostalCode() != null ? request.getPostalCode() : "");
+                    contactData.put("createdAt", Date.from(clock.instant()));
+                    transaction.set(privateSubCol.document("contact"), contactData);
+                }
+                BookingResponse response = mapToResponse(newBooking, customerEmail, true, startOtp);
+                response.setCustomerPhone(customerPhone);
+                response.setAddress(request.getAddress());
+                response.setLatitude(request.getLatitude());
+                response.setLongitude(request.getLongitude());
+                return response;
             }).get();
 
             notifyUser(
@@ -948,32 +985,73 @@ public class BookingService {
         }
 
         BookingStatus parsedStatus = doc.getStatus() != null ? BookingStatus.valueOf(doc.getStatus()) : BookingStatus.REQUESTED;
-        boolean exposeProviderPhone = Set.of(
+        boolean acceptedOrLater = Set.of(
                 BookingStatus.ACCEPTED,
                 BookingStatus.ON_THE_WAY,
                 BookingStatus.ARRIVED,
                 BookingStatus.IN_PROGRESS,
                 BookingStatus.COMPLETED
         ).contains(parsedStatus);
+        boolean exposeProviderPhone = acceptedOrLater;
+        boolean exposeCustomerContact = includeOtps || acceptedOrLater;
+
         String visibleStartOtp = includeOtps
                 ? (resolvedStartOtp != null && !resolvedStartOtp.isBlank() ? resolvedStartOtp : doc.getStartOtp())
                 : null;
+
+        // Dual-read customer contact from bookings/{id}/private/contact with fallback to legacy main doc fields
+        String resolvedCustomerPhone = null;
+        String resolvedAddress = null;
+        Double resolvedLat = null;
+        Double resolvedLng = null;
+        if (exposeCustomerContact) {
+            resolvedCustomerPhone = doc.getCustomerPhone();
+            resolvedAddress = doc.getAddress();
+            resolvedLat = doc.getLatitude();
+            resolvedLng = doc.getLongitude();
+            if (resolvedCustomerPhone == null || resolvedAddress == null) {
+                Map<String, Object> privContact = resolvePrivateContact(doc.getId());
+                if (privContact != null) {
+                    if (resolvedCustomerPhone == null && privContact.get("customerPhone") instanceof String s) {
+                        resolvedCustomerPhone = s;
+                    }
+                    if (resolvedAddress == null && privContact.get("address") instanceof String s) {
+                        resolvedAddress = s;
+                    }
+                    if (privContact.get("latitude") instanceof Number n) {
+                        resolvedLat = n.doubleValue();
+                    }
+                    if (privContact.get("longitude") instanceof Number n) {
+                        resolvedLng = n.doubleValue();
+                    }
+                }
+            }
+        }
+
+        // Expose provider UPI ID ONLY to customer after COMPLETED
+        String providerUpiId = null;
+        if (includeOtps && parsedStatus == BookingStatus.COMPLETED) {
+            providerUpiId = resolveProviderUpiId(doc.getProviderId());
+        }
 
         return BookingResponse.builder()
                 .id(doc.getId())
                 .customerId(doc.getCustomerId())
                 .customerName(doc.getCustomerName())
-                .customerPhone(doc.getCustomerPhone())
+                .customerPhone(resolvedCustomerPhone)
                 .customerEmail(customerEmail)
                 .providerId(doc.getProviderId())
                 .providerName(doc.getProviderName())
                 .providerPhone(exposeProviderPhone ? doc.getProviderPhone() : null)
+                .providerUpiId(providerUpiId)
+                .distanceKm(doc.getApproximateDistanceKm())
                 .serviceId(doc.getServiceId())
                 .serviceName(doc.getServiceName())
                 .description(doc.getDescription())
-                .latitude(doc.getLatitude())
-                .longitude(doc.getLongitude())
-                .address(doc.getAddress())
+                .latitude(resolvedLat)
+                .longitude(resolvedLng)
+                .address(resolvedAddress)
+                .areaLabel(doc.getAreaLabel())
                 .scheduledDate(sDate)
                 .scheduledTime(sTime)
                 .estimatedDurationMins(doc.getEstimatedDurationMins())
@@ -1044,6 +1122,65 @@ public class BookingService {
             }
         } catch (Exception ignored) {}
         return false;
+    }
+
+    private String buildCoarseAreaLabel(BookingRequest request) {
+        if (request == null) return "Local area";
+        if (request.getCity() != null && !request.getCity().isBlank()) {
+            if (request.getState() != null && !request.getState().isBlank()) {
+                return request.getCity().trim() + ", " + request.getState().trim();
+            }
+            return request.getCity().trim();
+        }
+        String addr = request.getAddress();
+        if (addr != null && !addr.isBlank()) {
+            String[] parts = addr.split(",");
+            if (parts.length >= 2) {
+                return parts[parts.length - 2].trim() + ", " + parts[parts.length - 1].trim();
+            }
+        }
+        return "Nearby service area";
+    }
+
+    private Map<String, Object> resolvePrivateContact(String bookingId) {
+        if (bookingId == null || bookingId.isBlank()) return null;
+        try {
+            var bookingsCol = firestore.collection("bookings");
+            if (bookingsCol == null) return null;
+            var bookingRef = bookingsCol.document(bookingId);
+            if (bookingRef == null) return null;
+            var privCol = bookingRef.collection("private");
+            if (privCol == null) return null;
+            var contactRef = privCol.document("contact");
+            if (contactRef == null) return null;
+            var snap = contactRef.get().get();
+            if (snap != null && snap.exists()) {
+                return snap.getData();
+            }
+        } catch (Exception e) {
+            log.debug("Could not read private contact for booking {}: {}", bookingId, e.getMessage());
+        }
+        return null;
+    }
+
+    private String resolveProviderUpiId(String providerId) {
+        if (providerId == null || providerId.isBlank()) return null;
+        try {
+            var privCol = firestore.collection("provider_private");
+            if (privCol == null) return null;
+            var privRef = privCol.document(providerId);
+            if (privRef == null) return null;
+            var snap = privRef.get().get();
+            if (snap != null && snap.exists()) {
+                String upi = snap.getString("upiId");
+                if (upi != null && !upi.isBlank()) {
+                    return upi;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Could not read provider upiId for {}: {}", providerId, e.getMessage());
+        }
+        return null;
     }
 
     private LocalDateTime toLocalDateTime(Date date) {

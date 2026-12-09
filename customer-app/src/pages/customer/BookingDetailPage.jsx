@@ -190,7 +190,8 @@ export const BookingDetailPage = () => {
     if (!booking) return '';
     const amountStr = payableAmount.toFixed(2);
     const note = encodeURIComponent(`LocalGo Booking ${booking.id}`);
-    return `upi://pay?pa=${UPI_VPA}&pn=LocalGo%20Services&am=${amountStr}&cu=INR&tn=${note}`;
+    const targetVpa = booking.providerUpiId || UPI_VPA;
+    return `upi://pay?pa=${encodeURIComponent(targetVpa)}&pn=LocalGo%20Services&am=${amountStr}&cu=INR&tn=${note}`;
   }, [booking, payableAmount]);
 
   useEffect(() => {
@@ -209,8 +210,8 @@ export const BookingDetailPage = () => {
   }, [upiUri, booking?.status, booking?.paymentStatus]);
 
   const handleSubmitPayment = async (method) => {
-    if (method === 'UPI' && (!utrInput || utrInput.trim().length < 6)) {
-      showToast.error('Enter a valid UTR / transaction reference number (min 6 characters).');
+    if (method === 'UPI' && (!utrInput || !/^[A-Za-z0-9]{12}$/.test(utrInput.trim()))) {
+      showToast.error('Enter a valid 12-character alphanumeric UTR reference number.');
       return;
     }
     setSubmittingPayment(true);

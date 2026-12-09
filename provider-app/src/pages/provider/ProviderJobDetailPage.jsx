@@ -475,15 +475,17 @@ export const ProviderJobDetailPanel = ({ jobId, embedded = false, onStatusChange
                 </a>
               )}
 
-              <a
-                href={getGoogleMapsUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[50px] px-4 py-3 rounded-card bg-gray-100 dark:bg-brand-ink text-brand-ink dark:text-brand-white border border-gray-200 dark:border-gray-600/40 font-bold text-ds-14 flex items-center justify-center gap-2 hover:border-brand-yellow transition-colors"
-              >
-                <ExternalLink className="w-5 h-5 text-brand-yellow" strokeWidth={2.2} />
-                Open in Maps
-              </a>
+              {(job.address || (job.latitude && job.longitude)) && (
+                <a
+                  href={getGoogleMapsUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[50px] px-4 py-3 rounded-card bg-gray-100 dark:bg-brand-ink text-brand-ink dark:text-brand-white border border-gray-200 dark:border-gray-600/40 font-bold text-ds-14 flex items-center justify-center gap-2 hover:border-brand-yellow transition-colors"
+                >
+                  <ExternalLink className="w-5 h-5 text-brand-yellow" strokeWidth={2.2} />
+                  Open in Maps
+                </a>
+              )}
             </div>
           </div>
 
@@ -510,7 +512,8 @@ export const ProviderJobDetailPanel = ({ jobId, embedded = false, onStatusChange
                 <MapPin className="w-4 h-4 text-brand-yellow" /> Doorstep Address
               </span>
               <p className="text-ds-14 font-semibold text-brand-ink dark:text-brand-white leading-relaxed">
-                {job.address}
+                {job.address || (job.areaLabel ? `${job.areaLabel} (exact address revealed on acceptance)` : 'Exact address available on acceptance')}
+                {job.distanceKm != null && !job.address ? ` · ~${job.distanceKm} km away` : ''}
               </p>
             </div>
 

@@ -1,51 +1,20 @@
 #!/usr/bin/env node
 /**
- * Idempotent Firestore Migration: Copy legacy PII (`email`, `phone`) from public
- * `providers/{id}` documents into `provider_private/{id}` and null those fields
- * on `providers/{id}` so public reads satisfy `hasNoSensitiveProviderFields()`
- * in `firestore.rules`.
+ * Idempotent Firestore Migration: Copy PII & exact location fields
+ * (`email`, `phone`, `address`, `upiId`, exact `latitude`/`longitude`/`geohash`)
+ * from public `providers/{id}` into `provider_private/{id}`, null sensitive fields
+ * on `providers/{id}`, and round public coordinates (~500m) + coarse geohash (len 6).
  *
  * SAFETY:
- *   - Runs in DRY-RUN mode by default. Pass `--apply` to write changes.
- *   - Uses `FIREBASE_CREDENTIALS_PATH`, `GOOGLE_APPLICATION_CREDENTIALS`,
- *     `APP_FIREBASE_CREDENTIAL_PATH`, or `FIREBASE_CREDENTIALS_JSON` env var.
- *
- * Usage:
- *   cd scripts && npm install
- *   FIREBASE_CREDENTIALS_PATH=../service-account.json node migrate-provider-private-fields.mjs
- *   FIREBASE_CREDENTIALS_PATH=../service-account.json node migrate-provider-private-fields.mjs --apply
+ *   - Runs in DRY-RUN mode by default. Pass `--apply --project=<id>` to write changes.
+ *   - Supports `--limit=<n>` and `--after=<docId>` for resumable batches.
+ *   - Never prints personal data.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import process from 'node:process';
-import { initializeApp, cert, applicationDefault } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, FieldPath } from 'firebase-admin/firestore';
+import { parseMigrationArgs, initMigrationDb } from './migration-utils.mjs';
 
-const APPLY = process.argv.includes('--apply');
 const BATCH_LIMIT = 400;
-
-function loadCredential() {
-  const inlineJson = process.env.FIREBASE_CREDENTIALS_JSON;
-  if (inlineJson && inlineJson.trim()) {
-    return cert(JSON.parse(inlineJson));
-  }
-
-  const credPath =
-    process.env.FIREBASE_CREDENTIALS_PATH ||
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    process.env.APP_FIREBASE_CREDENTIAL_PATH;
-
-  if (credPath && credPath.trim()) {
-    const resolved = path.resolve(credPath);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`Firebase credentials file not found: ${resolved}`);
-    }
-    return cert(JSON.parse(fs.readFileSync(resolved, 'utf8')));
-  }
-
-  return applicationDefault();
-}
 
 function hasNonEmptyValue(val) {
   if (val === undefined || val === null) return false;
@@ -53,21 +22,34 @@ function hasNonEmptyValue(val) {
   return true;
 }
 
+function roundApproxCoord(coord) {
+  if (typeof coord !== 'number' || !Number.isFinite(coord)) return null;
+  return Math.round(coord * 200.0) / 200.0;
+}
+
 async function run() {
+  const args = parseMigrationArgs();
+  const APPLY = args.apply;
   console.log(`\n=== LocalGo Provider Private Fields Migration (${APPLY ? 'APPLY MODE' : 'DRY-RUN MODE'}) ===\n`);
 
-  initializeApp({
-    credential: loadCredential(),
-    projectId: process.env.APP_FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || undefined,
-  });
+  const { db } = await initMigrationDb(args);
 
-  const db = getFirestore();
-  const providersSnap = await db.collection('providers').get();
+  let query = db.collection('providers').orderBy(FieldPath.documentId());
+  if (args.after) {
+    query = query.startAfter(args.after);
+  }
+  if (args.limit) {
+    query = query.limit(args.limit);
+  }
+
+  const providersSnap = await query.get();
+  console.log(`Documents in query      : ${providersSnap.size}\n`);
 
   let totalScanned = 0;
   let alreadyClean = 0;
   let privateWritten = 0;
   let publicCleaned = 0;
+  let lastDocId = null;
 
   let batch = db.batch();
   let batchOps = 0;
@@ -83,29 +65,47 @@ async function run() {
 
   for (const doc of providersSnap.docs) {
     totalScanned += 1;
+    lastDocId = doc.id;
     const data = doc.data() || {};
 
     const hasEmailKey = Object.prototype.hasOwnProperty.call(data, 'email') && data.email !== null;
     const hasPhoneKey = Object.prototype.hasOwnProperty.call(data, 'phone') && data.phone !== null;
+    const hasAddressKey = Object.prototype.hasOwnProperty.call(data, 'address') && data.address !== null;
+    const hasUpiKey = Object.prototype.hasOwnProperty.call(data, 'upiId') && data.upiId !== null;
+    const hasLongGeohash = typeof data.geohash === 'string' && data.geohash.length > 6;
+    const hasExactLat = typeof data.latitude === 'number' && data.latitude !== roundApproxCoord(data.latitude);
+    const hasExactLng = typeof data.longitude === 'number' && data.longitude !== roundApproxCoord(data.longitude);
 
-    if (!hasEmailKey && !hasPhoneKey) {
+    if (!hasEmailKey && !hasPhoneKey && !hasAddressKey && !hasUpiKey && !hasLongGeohash && !hasExactLat && !hasExactLng) {
       alreadyClean += 1;
       continue;
     }
-
-    const hasNonEmptyEmail = hasNonEmptyValue(data.email);
-    const hasNonEmptyPhone = hasNonEmptyValue(data.phone);
 
     const privateRef = db.collection('provider_private').doc(doc.id);
     const privateSnap = await privateRef.get();
     const privateData = privateSnap.exists ? privateSnap.data() || {} : {};
 
     const privatePatch = {};
-    if (hasNonEmptyEmail && !hasNonEmptyValue(privateData.email)) {
+    if (hasNonEmptyValue(data.email) && !hasNonEmptyValue(privateData.email)) {
       privatePatch.email = String(data.email).trim();
     }
-    if (hasNonEmptyPhone && !hasNonEmptyValue(privateData.phone)) {
+    if (hasNonEmptyValue(data.phone) && !hasNonEmptyValue(privateData.phone)) {
       privatePatch.phone = String(data.phone).trim();
+    }
+    if (hasNonEmptyValue(data.address) && !hasNonEmptyValue(privateData.address)) {
+      privatePatch.address = String(data.address).trim();
+    }
+    if (hasNonEmptyValue(data.upiId) && !hasNonEmptyValue(privateData.upiId)) {
+      privatePatch.upiId = String(data.upiId).trim();
+    }
+    if (typeof data.latitude === 'number' && privateData.latitude == null) {
+      privatePatch.latitude = data.latitude;
+    }
+    if (typeof data.longitude === 'number' && privateData.longitude == null) {
+      privatePatch.longitude = data.longitude;
+    }
+    if (hasLongGeohash && !hasNonEmptyValue(privateData.geohash)) {
+      privatePatch.geohash = data.geohash;
     }
 
     const needsPrivateWrite = Object.keys(privatePatch).length > 0;
@@ -125,11 +125,16 @@ async function run() {
         batchOps += 1;
       }
 
-      const publicNullPatch = {};
-      if (hasEmailKey) publicNullPatch.email = null;
-      if (hasPhoneKey) publicNullPatch.phone = null;
+      const publicPatch = {};
+      if (hasEmailKey) publicPatch.email = null;
+      if (hasPhoneKey) publicPatch.phone = null;
+      if (hasAddressKey) publicPatch.address = null;
+      if (hasUpiKey) publicPatch.upiId = null;
+      if (hasLongGeohash) publicPatch.geohash = data.geohash.slice(0, 6);
+      if (hasExactLat) publicPatch.latitude = roundApproxCoord(data.latitude);
+      if (hasExactLng) publicPatch.longitude = roundApproxCoord(data.longitude);
 
-      batch.update(doc.ref, publicNullPatch);
+      batch.update(doc.ref, publicPatch);
       batchOps += 1;
       await commitBatchIfNeeded();
     }
@@ -137,7 +142,7 @@ async function run() {
     if (needsPrivateWrite) privateWritten += 1;
     publicCleaned += 1;
     console.log(
-      `[${APPLY ? 'MIGRATED' : 'WOULD MIGRATE'}] provider=${doc.id} hasEmail=${hasNonEmptyEmail} hasPhone=${hasNonEmptyPhone} privateWrite=${needsPrivateWrite}`
+      `[${APPLY ? 'MIGRATED' : 'WOULD MIGRATE'}] provider=${doc.id} privateWrite=${needsPrivateWrite}`
     );
   }
 
@@ -147,11 +152,12 @@ async function run() {
   console.log(`Scanned providers            : ${totalScanned}`);
   console.log(`Already clean                : ${alreadyClean}`);
   console.log(`provider_private ${APPLY ? 'written' : 'to write'}   : ${privateWritten}`);
-  console.log(`Public docs ${APPLY ? 'nulled' : 'to null'}        : ${publicCleaned}`);
-  console.log(APPLY ? '\nMigration applied cleanly.' : '\nDry-run complete. Re-run with --apply to commit writes.');
+  console.log(`Public docs ${APPLY ? 'cleaned' : 'to clean'}     : ${publicCleaned}`);
+  if (lastDocId) console.log(`Last processed cursor        : --after=${lastDocId}`);
+  console.log(APPLY ? '\nMigration applied cleanly.' : '\nDry-run complete. Re-run with --apply --project=<id> to commit writes.');
 }
 
 run().catch((err) => {
-  console.error('Migration failed:', err);
+  console.error('Migration failed:', err.message || err);
   process.exitCode = 1;
 });

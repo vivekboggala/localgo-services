@@ -32,6 +32,8 @@ public class BookingDoc {
     private Double latitude;
     private Double longitude;
     private String address;
+    private String areaLabel;
+    private Double approximateDistanceKm;
     private String scheduledDate; // string YYYY-MM-DD
     private String scheduledTime; // string HH:mm
     private Integer estimatedDurationMins;

@@ -7,7 +7,9 @@ service cloud.firestore {
 
     function hasNoSensitiveProviderFields() {
       return (!('email' in resource.data) || resource.data.email == null)
-          && (!('phone' in resource.data) || resource.data.phone == null);
+          && (!('phone' in resource.data) || resource.data.phone == null)
+          && (!('address' in resource.data) || resource.data.address == null)
+          && (!('upiId' in resource.data) || resource.data.upiId == null);
     }
 
     match /providers/{id} {
@@ -29,6 +31,17 @@ service cloud.firestore {
         allow read: if signedIn() && (
           resource.data.customerId == request.auth.uid ||
           get(/databases/$(database)/documents/bookings/$(id)).data.customerId == request.auth.uid
+        );
+        allow write: if false;
+      }
+
+      match /private/contact {
+        allow read: if signedIn() && (
+          get(/databases/$(database)/documents/bookings/$(id)).data.customerId == request.auth.uid ||
+          (
+            get(/databases/$(database)/documents/bookings/$(id)).data.providerId == request.auth.uid &&
+            get(/databases/$(database)/documents/bookings/$(id)).data.status in ['ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED']
+          )
         );
         allow write: if false;
       }

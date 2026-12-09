@@ -28,6 +28,7 @@ public class BookingResponse {
     private String providerUserId;
     private String providerName;
     private String providerPhone;
+    private String providerUpiId;
     private Double providerLatitude;
     private Double providerLongitude;
     private String providerServiceArea;
@@ -42,6 +43,7 @@ public class BookingResponse {
     private Double latitude;
     private Double longitude;
     private String address;
+    private String areaLabel;
     private String city;
     private String state;
     private String country;

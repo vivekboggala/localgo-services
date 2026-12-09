@@ -96,10 +96,11 @@ public class ProviderService {
                 continue;
             }
 
-            // Exact Haversine distance
+            // Exact Haversine distance using exact coordinates from provider_private (fallback to public doc)
+            double[] exactCoords = resolveExactCoordinates(candidate.getId(), candidate);
             double distance = GeoUtils.haversineDistanceKm(
                     latitude, longitude,
-                    candidate.getLatitude(), candidate.getLongitude()
+                    exactCoords[0], exactCoords[1]
             );
 
             // Filter: must be within customer search radius
@@ -210,7 +211,8 @@ public class ProviderService {
                 doc.setId(id);
                 Double distance = null;
                 if (userLat != null && userLon != null && doc.getLatitude() != null && doc.getLongitude() != null) {
-                    distance = GeoUtils.haversineDistanceKm(userLat, userLon, doc.getLatitude(), doc.getLongitude());
+                    double[] exactCoords = resolveExactCoordinates(id, doc);
+                    distance = GeoUtils.haversineDistanceKm(userLat, userLon, exactCoords[0], exactCoords[1]);
                 }
                 return mapToResponse(doc, distance);
             }
@@ -264,10 +266,16 @@ public class ProviderService {
                 doc.setLastSeenAt(System.currentTimeMillis());
             }
 
+            if (request.getServiceArea() != null) doc.setServiceArea(request.getServiceArea());
+            if (request.getCity() != null) doc.setCity(request.getCity());
+
             if (request.getLatitude() != null && request.getLongitude() != null) {
-                doc.setLatitude(request.getLatitude());
-                doc.setLongitude(request.getLongitude());
-                doc.setGeohash(GeoUtils.encodeGeohash(request.getLatitude(), request.getLongitude()));
+                doc.setLatitude(GeoUtils.roundApproxCoord(request.getLatitude()));
+                doc.setLongitude(GeoUtils.roundApproxCoord(request.getLongitude()));
+                doc.setGeohash(GeoUtils.encodeCoarseGeohash(request.getLatitude(), request.getLongitude()));
+                updatePrivateLocation(providerId, request.getLatitude(), request.getLongitude(), request.getAddress());
+            } else if (request.getAddress() != null) {
+                updatePrivateLocation(providerId, null, null, request.getAddress());
             }
 
             docRef.set(doc).get();
@@ -363,8 +371,10 @@ public class ProviderService {
                 .phone(null)
                 .description(doc.getDescription())
                 .experienceYears(doc.getExperienceYears())
-                .latitude(doc.getLatitude())
-                .longitude(doc.getLongitude())
+                .latitude(doc.getLatitude() != null ? GeoUtils.roundApproxCoord(doc.getLatitude()) : null)
+                .longitude(doc.getLongitude() != null ? GeoUtils.roundApproxCoord(doc.getLongitude()) : null)
+                .serviceArea(doc.getServiceArea())
+                .city(doc.getCity())
                 .serviceRadiusKm(doc.getServiceRadiusKm())
                 .verificationStatus(doc.getVerificationStatus() != null ? doc.getVerificationStatus() : "PENDING")
                 .verificationNotes(doc.getVerificationNotes())
@@ -379,5 +389,45 @@ public class ProviderService {
                 .isDemo(Boolean.TRUE.equals(doc.getIsDemo()))
                 .services(serviceResponses)
                 .build();
+    }
+
+    public double[] resolveExactCoordinates(String providerId, ProviderDoc fallback) {
+        double fallbackLat = fallback != null && fallback.getLatitude() != null ? fallback.getLatitude() : 0.0;
+        double fallbackLng = fallback != null && fallback.getLongitude() != null ? fallback.getLongitude() : 0.0;
+        try {
+            var privateCol = firestore.collection("provider_private");
+            if (privateCol != null) {
+                var privSnap = privateCol.document(providerId).get().get();
+                if (privSnap != null && privSnap.exists() && privSnap.contains("latitude") && privSnap.contains("longitude")) {
+                    Double lat = privSnap.getDouble("latitude");
+                    Double lng = privSnap.getDouble("longitude");
+                    if (lat != null && lng != null) {
+                        return new double[]{lat, lng};
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return new double[]{fallbackLat, fallbackLng};
+    }
+
+    private void updatePrivateLocation(String providerId, Double lat, Double lng, String address) {
+        try {
+            var privateCol = firestore.collection("provider_private");
+            if (privateCol == null) return;
+            Map<String, Object> patch = new HashMap<>();
+            patch.put("id", providerId);
+            patch.put("updatedAt", new Date());
+            if (lat != null && lng != null) {
+                patch.put("latitude", lat);
+                patch.put("longitude", lng);
+                patch.put("geohash", GeoUtils.encodeGeohash(lat, lng));
+            }
+            if (address != null) {
+                patch.put("address", address.trim());
+            }
+            privateCol.document(providerId).set(patch, com.google.cloud.firestore.SetOptions.merge()).get();
+        } catch (Exception e) {
+            log.warn("Failed to update private location for provider {}: {}", providerId, e.getMessage());
+        }
     }
 }

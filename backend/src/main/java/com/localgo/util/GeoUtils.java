@@ -34,6 +34,20 @@ public class GeoUtils {
     }
 
     /**
+     * Compute coarse 6-character base32 geohash (~1.2km x 0.6km) for public provider docs
+     */
+    public static String encodeCoarseGeohash(double latitude, double longitude) {
+        return GeoHash.withCharacterPrecision(latitude, longitude, 6).toBase32();
+    }
+
+    /**
+     * Round coordinate to ~500m precision (0.005 degree steps) for public privacy
+     */
+    public static double roundApproxCoord(double coord) {
+        return Math.round(coord * 200.0) / 200.0;
+    }
+
+    /**
      * Exact Haversine distance in kilometers
      */
     public static double haversineDistanceKm(double lat1, double lon1, double lat2, double lon2) {

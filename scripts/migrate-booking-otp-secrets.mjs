@@ -5,63 +5,40 @@
  * the plaintext `startOtp` field from the parent `bookings/{id}` document.
  *
  * SAFETY:
- *   - Runs in DRY-RUN mode by default. Pass `--apply` to write changes.
- *   - Uses `FIREBASE_CREDENTIALS_PATH` / `GOOGLE_APPLICATION_CREDENTIALS` or
- *     `FIREBASE_CREDENTIALS_JSON` environment variable for Admin SDK auth.
- *
- * Usage:
- *   cd scripts && npm install
- *   FIREBASE_CREDENTIALS_PATH=../service-account.json node migrate-booking-otp-secrets.mjs
- *   FIREBASE_CREDENTIALS_PATH=../service-account.json node migrate-booking-otp-secrets.mjs --apply
+ *   - Runs in DRY-RUN mode by default. Pass `--apply --project=<id>` to write changes.
+ *   - Supports `--limit=<n>` and `--after=<docId>` for resumable batches.
+ *   - Never prints personal data.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import process from 'node:process';
-import { initializeApp, cert, applicationDefault } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, FieldPath } from 'firebase-admin/firestore';
+import { parseMigrationArgs, initMigrationDb } from './migration-utils.mjs';
 
-const APPLY = process.argv.includes('--apply');
 const BATCH_LIMIT = 400;
 
-function loadCredential() {
-  const inlineJson = process.env.FIREBASE_CREDENTIALS_JSON;
-  if (inlineJson && inlineJson.trim()) {
-    return cert(JSON.parse(inlineJson));
-  }
-
-  const credPath =
-    process.env.FIREBASE_CREDENTIALS_PATH ||
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    process.env.APP_FIREBASE_CREDENTIAL_PATH;
-
-  if (credPath && credPath.trim()) {
-    const resolved = path.resolve(credPath);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`Firebase credentials file not found: ${resolved}`);
-    }
-    return cert(JSON.parse(fs.readFileSync(resolved, 'utf8')));
-  }
-
-  return applicationDefault();
-}
-
 async function run() {
+  const args = parseMigrationArgs();
+  const APPLY = args.apply;
   console.log(`\n=== LocalGo Booking startOtp Secrets Migration (${APPLY ? 'APPLY MODE' : 'DRY-RUN MODE'}) ===\n`);
 
-  initializeApp({
-    credential: loadCredential(),
-    projectId: process.env.APP_FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || undefined,
-  });
+  const { db } = await initMigrationDb(args);
 
-  const db = getFirestore();
-  const bookingsSnap = await db.collection('bookings').get();
+  let query = db.collection('bookings').orderBy(FieldPath.documentId());
+  if (args.after) {
+    query = query.startAfter(args.after);
+  }
+  if (args.limit) {
+    query = query.limit(args.limit);
+  }
+
+  const bookingsSnap = await query.get();
+  console.log(`Documents in query      : ${bookingsSnap.size}\n`);
 
   let totalScanned = 0;
   let alreadyClean = 0;
   let secretsWritten = 0;
   let inlineDeleted = 0;
   let skippedInvalid = 0;
+  let lastDocId = null;
 
   let batch = db.batch();
   let batchOps = 0;
@@ -77,12 +54,12 @@ async function run() {
 
   for (const doc of bookingsSnap.docs) {
     totalScanned += 1;
+    lastDocId = doc.id;
     const data = doc.data() || {};
     const legacyOtp = data.startOtp;
     const customerId = data.customerId;
 
     if (legacyOtp === undefined || legacyOtp === null || String(legacyOtp).trim() === '') {
-      // Also clean up explicit `startOtp: null` key if present so doc schema matches new bookings
       if (Object.prototype.hasOwnProperty.call(data, 'startOtp')) {
         if (APPLY) {
           batch.update(doc.ref, { startOtp: FieldValue.delete() });
@@ -129,22 +106,23 @@ async function run() {
     if (needsSecretWrite) secretsWritten += 1;
     inlineDeleted += 1;
     console.log(
-      `[${APPLY ? 'MIGRATED' : 'WOULD MIGRATE'}] booking=${doc.id} customerId=${customerId} secretWrite=${needsSecretWrite}`
+      `[${APPLY ? 'MIGRATED' : 'WOULD MIGRATE'}] booking=${doc.id} secretWrite=${needsSecretWrite} inlineDelete=true`
     );
   }
 
   await commitBatchIfNeeded(true);
 
   console.log('\n=== Summary ===');
-  console.log(`Scanned bookings       : ${totalScanned}`);
-  console.log(`Already clean          : ${alreadyClean}`);
-  console.log(`Secrets ${APPLY ? 'written' : 'to write'}    : ${secretsWritten}`);
-  console.log(`Inline OTPs ${APPLY ? 'deleted' : 'to delete'}: ${inlineDeleted}`);
-  console.log(`Skipped (no customerId): ${skippedInvalid}`);
-  console.log(APPLY ? '\nMigration applied cleanly.' : '\nDry-run complete. Re-run with --apply to commit writes.');
+  console.log(`Scanned bookings            : ${totalScanned}`);
+  console.log(`Already clean               : ${alreadyClean}`);
+  console.log(`secrets/otp ${APPLY ? 'written' : 'to write'}        : ${secretsWritten}`);
+  console.log(`Inline startOtp ${APPLY ? 'deleted' : 'to delete'}   : ${inlineDeleted}`);
+  console.log(`Skipped (missing customerId): ${skippedInvalid}`);
+  if (lastDocId) console.log(`Last processed cursor       : --after=${lastDocId}`);
+  console.log(APPLY ? '\nMigration applied cleanly.' : '\nDry-run complete. Re-run with --apply --project=<id> to commit writes.');
 }
 
 run().catch((err) => {
-  console.error('Migration failed:', err);
+  console.error('Migration failed:', err.message || err);
   process.exitCode = 1;
 });

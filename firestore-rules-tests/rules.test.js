@@ -45,6 +45,23 @@ beforeEach(async () => {
         customerId: 'customer_123',
         startOtp: '4829',
       });
+      await setDoc(doc(db, 'bookings/booking_1/private/contact'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        customerPhone: '+91 99999 11111',
+        address: '123 Secret St',
+      });
+      await setDoc(doc(db, 'bookings/booking_requested'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        status: 'REQUESTED',
+      });
+      await setDoc(doc(db, 'bookings/booking_requested/private/contact'), {
+        customerId: 'customer_123',
+        providerId: 'provider_456',
+        customerPhone: '+91 99999 11111',
+        address: '123 Secret St',
+      });
       await setDoc(doc(db, 'notifications/notif_1'), {
         userId: 'user_123',
         title: 'Booking Confirmed',
@@ -65,6 +82,13 @@ beforeEach(async () => {
         name: 'Leaked Provider',
         email: 'secret@example.com',
         phone: '+91 99999 00000',
+      });
+      await setDoc(doc(db, 'providers/provider_with_address_or_upi'), {
+        name: 'Leaked Address Provider',
+        email: null,
+        phone: null,
+        address: '42 Exact Home St',
+        upiId: 'bob@ybl',
       });
       await setDoc(doc(db, 'provider_private/provider_456'), {
         email: 'bob@example.com',
@@ -131,6 +155,18 @@ describe('Firestore Security Rules', () => {
       const providerDb = testEnv.authenticatedContext('provider_456').firestore();
       await assertFails(setDoc(doc(providerDb, 'bookings/booking_1/secrets/otp'), { startOtp: '0000' }));
     });
+
+    it('customer can read private/contact regardless of status, but provider CANNOT while REQUESTED', async () => {
+      const customerDb = testEnv.authenticatedContext('customer_123').firestore();
+      await assertSucceeds(getDoc(doc(customerDb, 'bookings/booking_requested/private/contact')));
+
+      const providerDb = testEnv.authenticatedContext('provider_456').firestore();
+      await assertFails(getDoc(doc(providerDb, 'bookings/booking_requested/private/contact')));
+      await assertSucceeds(getDoc(doc(providerDb, 'bookings/booking_1/private/contact')));
+
+      const otherDb = testEnv.authenticatedContext('other_customer_999').firestore();
+      await assertFails(getDoc(doc(otherDb, 'bookings/booking_1/private/contact')));
+    });
   });
 
   describe('Provider Privacy & Public Read Control', () => {
@@ -150,12 +186,14 @@ describe('Firestore Security Rules', () => {
       await assertSucceeds(getDoc(doc(authDb, 'providers/provider_migrated_null_pii')));
     });
 
-    it('clients CANNOT read a provider document containing email or phone', async () => {
+    it('clients CANNOT read a provider document containing email, phone, address, or upiId', async () => {
       const unauthDb = testEnv.unauthenticatedContext().firestore();
       await assertFails(getDoc(doc(unauthDb, 'providers/provider_with_pii')));
+      await assertFails(getDoc(doc(unauthDb, 'providers/provider_with_address_or_upi')));
 
       const authDb = testEnv.authenticatedContext('customer_123').firestore();
       await assertFails(getDoc(doc(authDb, 'providers/provider_with_pii')));
+      await assertFails(getDoc(doc(authDb, 'providers/provider_with_address_or_upi')));
     });
 
     it('NO client (including provider owner) can read or write provider_private', async () => {

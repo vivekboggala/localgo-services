@@ -21,6 +21,12 @@ public class ProviderDoc {
     private String email;
     @Exclude
     private String phone;
+    @Exclude
+    private String address;
+    @Exclude
+    private String upiId;
+    private String serviceArea;
+    private String city;
     private String description;
     private Integer experienceYears;
     private Double latitude;
