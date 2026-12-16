@@ -1190,3 +1190,173 @@ H. REMAINING RISKS & UNVERIFIED ITEMS (EXACT MANUAL CHECKS)
    - Manual check: Sign in to all 3 deployed apps after rollout and verify signup
      OTP, booking privacy masking, Start OTP, 12-char UTR payment, and review flow.
 ================================================================================
+
+
+================================================================================
+12. E2E AND ROLLOUT PREP REPORT
+================================================================================
+
+A. STATUS OF PARTS 1-3
+--------------------------------------------------------------------------------
+| Part & Item | Status | Evidence |
+|---|---|---|
+| 1.1 Mark legacy demo providers (`mark-demo-providers.mjs`) | Done | `scripts/mark-demo-providers.mjs`, `f721745` (emulator verified) |
+| 1.2 `PROFILE_INCOMPLETE` signup recovery | Done | `AuthController.java`, `AuthService.java`, `VerifyEmailPage.jsx`, `Part1GapsTest`, `05-negative-cases.spec.js`, `f721745` |
+| 1.3 Contact access expiry (24h grace + closed statuses) | Done | `firestore.rules`, `BookingService.java`, `ProviderJobDetailPage.jsx`, `rules.test.js`, `07-contact-expiry.spec.js`, `f721745` |
+| 1.4 Provider Wake Lock + visibility heartbeat + online banner + TTL 150s | Done | `useProviderPresence.js`, `ProviderLayout.jsx`, `ProviderService.java`, `Part1GapsTest`, `f721745` |
+| 1.5 CORS empty startup WARN + README format docs | Done | `CorsConfig.java`, `README.md`, `Part1GapsTest`, `f721745` |
+| 2.1 `npm run e2e` + `VITE_USE_EMULATORS=true` prod-build safety | Done | `package.json`, `e2e/run-e2e.mjs`, `e2e/orchestrate.mjs`, `00-prod-build-safety.spec.js`, `91acd55` |
+| 2.2 `e2e`-only `E2eEmailService` + `/api/e2e/otp` + `PROD_PROJECT_IDS` guard | Done | `E2eEmailService.java`, `E2eTestController.java`, `E2eSecurityConfig.java`, `E2eProfileSafetyTest.java`, `91acd55` |
+| 2.3 Deterministic E2E fixtures (10 services + 1 admin, no demo data) | Done | `e2e/global-setup.mjs`, `91acd55` |
+| 2.4a-g Playwright E2E scenarios (`01` through `07`) | Done | `e2e/tests/01-*.spec.js` .. `07-*.spec.js` (10/10 passing), `91acd55` |
+| 2.5 Console/network fail-on-error + documented allow-list | Done | `e2e/helpers/e2e-utils.mjs` (`ALLOWED_NETWORK_PATTERNS`, `ALLOWED_CONSOLE_PATTERNS`), `91acd55` |
+| 2.6 Multi-viewport screenshots (1440/1024/768/390) + axe-core + overflow | Done | `e2e/screenshots/<app>/`, `e2e/reports/a11y.txt`, `91acd55` |
+| 2.7 E2E-discovered app bug fixes | Done | 7 app bugs fixed (listed in 12B below), `91acd55` |
+| 2.8 Non-blocking CI `e2e-emulator` job uploading report & screenshots | Done | `.github/workflows/ci.yml`, `91acd55` |
+| 3.1 `docs/ROLLOUT_RUNBOOK.md` (staging + prod + key rotation) | Done | `docs/ROLLOUT_RUNBOOK.md`, `a7eb01c` |
+| 3.2 `scripts/verify-indexes-staging.mjs` (refuses `PROD_PROJECT_IDS`) | Done | `scripts/verify-indexes-staging.mjs`, `a7eb01c` (syntax/logic ready; live staging run Unverified) |
+| 3.3 Production rollout coupling fix (Render/Vercel pause + manual order) | Done | `docs/ROLLOUT_RUNBOOK.md` Section 2 & 2.5, `a7eb01c` |
+
+
+B. BUGS FOUND BY THE E2E SUITE (AND FIXES)
+--------------------------------------------------------------------------------
+1. **Actuator `/actuator/health` returned `503` without SMTP** (`application.properties`):
+   Spring Boot Actuator's `MailHealthIndicator` failed when `MAIL_USERNAME`/`MAIL_PASSWORD` were unset (such as in `e2e` or when using Brevo/Resend HTTP APIs).
+   - **Fixed**: Added `management.health.mail.enabled=false` in `backend/src/main/resources/application.properties`.
+2. **`validateDOMNesting` error in `admin-app` tables** (`AdminProviders.jsx`, `AdminBookings.jsx`, `AdminReviews.jsx`, `AdminUsers.jsx`):
+   `<SkeletonTableRow />` (`<tr>`) was rendered directly inside a `<div>` during loading, causing React console errors.
+   - **Fixed**: Wrapped `<SkeletonTableRow />` in `<table className="w-full"><tbody>...</tbody></table>`.
+3. **401 Unauthorized race on page reload across all 3 apps** (`*/src/api/axios.js`):
+   `AuthContext` hydrated `user` from `localStorage` before Firebase Auth restored `auth.currentUser` from IndexedDB, so initial API calls went out without a Bearer token.
+   - **Fixed**: Added `await auth.authStateReady()` in the Axios request interceptor when `auth?.currentUser` is null.
+4. **401 Unauthorized race on logout in `customer-app` and `provider-app`** (`AuthContext.jsx`, `useNotifications.js`):
+   `signOut(auth)` cleared `auth.currentUser` before `setUser(null)`, causing `onSnapshot` permission-denied errors to trigger REST `getUnreadCount()` without a token.
+   - **Fixed**: Cleared `user`/`firebaseUser`/`localStorage` before `signOut(auth)` and guarded `useNotifications` with `firebaseUser` and `auth.currentUser`.
+5. **`BookingService.buildCoarseAreaLabel` leaked first address line on 2-part addresses** (`BookingService.java`):
+   When `city` was omitted and `address` had 2 comma-separated parts (e.g. `"99 Secret Villa, Koramangala"`), `parts[parts.length - 2]` copied `"99 Secret Villa"` into public `areaLabel`.
+   - **Fixed**: 2-part addresses now use only `parts[1].trim()`; 3+ parts use `parts[len-2], parts[len-1]`.
+6. **`ReviewService` allowed reviews on unconfirmed `CASH` bookings** (`ReviewService.java`):
+   `createReview` checked `"CASH".equalsIgnoreCase(booking.getPaymentMethod())` regardless of `paymentStatus`, allowing customers to review before the provider confirmed cash receipt.
+   - **Fixed**: Reviews now require `PaymentStatus.PAID` OR (`"UPI"` with `paymentSubmittedAt != null`).
+7. **Horizontal scroll overflow (60px) at 1024px on `provider-app` `ProviderJobDetailPage`** (`ProviderLayout.jsx`):
+   Flex layout without `overflow-x-hidden` allowed wide inner content to overflow the 1024px viewport.
+   - **Fixed**: Added `overflow-x-hidden` to `ProviderLayout.jsx` root container (`min-w-0` on `<main>`).
+
+*Items noted for future product decision (no code change required now):*
+- `BookingFlow.jsx` defaults `city` to `'Local Area'` if the customer leaves `City / Area` blank.
+- `useProviderPresence.js` auto-restores online duty on dashboard mount when the provider was previously `available=true`.
+
+
+C. NEW PROPERTIES, SCRIPTS, AND BEHAVIOR CHANGES
+--------------------------------------------------------------------------------
+- New backend properties (`application.properties`):
+  - `management.health.mail.enabled=false`
+  - `app.booking.contact-grace-seconds=${APP_BOOKING_CONTACT_GRACE_SECONDS:86400}`
+  - `app.presence.ttl-seconds=${APP_PRESENCE_TTL_SECONDS:150}`
+- New `e2e` profile (`application-e2e.properties`, port `8081`): `app.presence.ttl-seconds=55`, `app.booking.contact-grace-seconds=4`, `E2eEmailService`, `E2eTestController` (`/api/e2e/otp`, `/api/e2e/reset-rate-limits`) with `PROD_PROJECT_IDS` startup refusal.
+- New scripts: `scripts/mark-demo-providers.mjs`, `scripts/verify-indexes-staging.mjs`, `e2e/run-e2e.mjs`, `e2e/orchestrate.mjs`, root `package.json` (`npm run e2e`).
+- Behavior changes:
+  - Interrupted signups (Auth user without `users/{uid}`) receive `403 PROFILE_INCOMPLETE` and recover via `/verify-email?mode=recover`.
+  - Provider contact visibility expires 24h after `COMPLETED` (and immediately on `CANCELLED`/`REJECTED`/`EXPIRED`), showing `"Contact details are no longer available"`.
+  - Unconfirmed `CASH` bookings cannot be reviewed until the provider confirms cash received.
+
+
+D. SCREENSHOT, A11Y, CI, AND VERIFICATION SUMMARY (EMULATORS ONLY)
+--------------------------------------------------------------------------------
+- **Playwright E2E (`npm run e2e`)**: **10/10 passed** (4.3m) on Auth + Firestore emulators (`00-prod-build-safety` x3, `01-customer-auth`, `02-provider-onboarding`, `03-full-booking-upi-review`, `04-cash-payment-path`, `05-negative-cases`, `06-presence-ttl`, `07-contact-expiry`).
+  - Flaky timing fixed: `Duty Offline` -> `Go Online` mount race resolved with `.toPass()` retry; `e2e` presence TTL raised from 15s/35s to 55s (>45s debounce) so multi-viewport screenshot capture doesn't expire provider presence mid-flow.
+- **Backend (`mvn -B test` under Firestore Emulator)**: **64/64 passed** (`+5` in `Part1GapsTest`, `+2` in `E2eProfileSafetyTest`).
+- **Firestore Security Rules (`firebase emulators:exec --only firestore "npm test"`)**: **45/45 passed** across 6 suites.
+- **Frontend Production Builds (`npm run build`)**: `customer-app`, `provider-app`, `admin-app` all **PASSED**; `00-prod-build-safety` verified zero emulator references in production `dist/assets/*.js`.
+- **Visual & Horizontal Scroll**: 52 screenshots captured across 13 authenticated views (1440, 1024, 768, 390 px) in `e2e/screenshots/<app>/` with **0 horizontal overflow**.
+- **Accessibility (`@axe-core/playwright`, `e2e/reports/a11y.txt`)**: **0 critical** violations; serious violations logged (report-only): `color-contrast` (buttons/badges), `label-content-name-mismatch`, `aria-command-name` (Leaflet/map controls), and `nested-interactive` (provider cards on `nearby-providers` and `provider-detail`).
+- **CI Job (`.github/workflows/ci.yml`)**: `e2e-emulator` added with `continue-on-error: true`, uploading `playwright-report`, `screenshots`, and `a11y.txt`. To make it required: remove `continue-on-error: true`, cache Maven & Playwright browsers, and add `e2e-emulator` to GitHub Branch Protection required checks on `main`.
+
+
+E. REMAINING RISKS & UNVERIFIED ITEMS (EXACT MANUAL CHECKS)
+--------------------------------------------------------------------------------
+1. `scripts/verify-indexes-staging.mjs` against a real Firebase staging project: **Unverified**.
+   - Manual check: `STAGING_PROJECT_ID=<staging-id> FIREBASE_CREDENTIALS_PATH=<staging-sa.json> node scripts/verify-indexes-staging.mjs`.
+2. Production Render env vars, Docker deploy, and Vercel production deploys: **Unverified**.
+   - Manual check: Follow `docs/ROLLOUT_RUNBOOK.md` Section 2 step-by-step after pausing Render/Vercel auto-deploys.
+3. Production migrations (`--apply --project=localgo-824dd`) and `firebase deploy --only firestore:rules,firestore:indexes`: **Unverified**.
+4. Live Brevo/Resend OTP email delivery on Render Free: **Unverified** (see Section 13).
+
+
+================================================================================
+13. ENVIRONMENT VARIABLES AND EMAIL REVIEW
+================================================================================
+
+A. COMPLETE BACKEND ENVIRONMENT VARIABLE / PROPERTY INVENTORY
+--------------------------------------------------------------------------------
+| Name | Used in (`file:line`) | Default if missing | Effect if missing | Still needed? |
+|---|---|---|---|---|
+| `PORT` / `server.port` | `application.properties:2` | `8080` | Uses 8080 | Yes (Render sets `PORT`) |
+| `FIREBASE_CREDENTIALS_PATH` | `FirebaseConfig.java:41,80` | `""` | Falls back to `/etc/secrets/*.json` (`FirebaseConfig.java:92,137-150`); **FAILS** if none found | Yes (or Secret File) |
+| `FIREBASE_CREDENTIALS_JSON` | `FirebaseConfig.java:39,71` | *(unset)* | Falls back to file path / `/etc/secrets/*.json` | Optional |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | `FirebaseConfig.java:40,72` | *(unset)* | Alias for `FIREBASE_CREDENTIALS_JSON` | Optional alias |
+| `APP_FIREBASE_CREDENTIAL_PATH` | `FirebaseConfig.java:42,81` | `""` | Legacy alias | Optional alias |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `FirebaseConfig.java:43,82` | *(unset)* | Standard GCP credential path fallback | Optional alias |
+| `APP_FIREBASE_PROJECT_ID` | `FirebaseConfig.java:31` | `localgo-824dd` | Defaults to `localgo-824dd` | Yes (staging/e2e) |
+| `CORS_ALLOWED_ORIGINS` | `CorsConfig.java:34,61` | `""` | **WARNS** at startup (`CorsConfig`) & **blocks browser calls** from Vercel | **Yes (CRITICAL)** |
+| `APP_CORS_ALLOW_PREVIEW` | `CorsConfig.java:31` | `false` | `*.vercel.app` preview URLs blocked unless `true` | Yes (`false` in prod, `true` in staging) |
+| `BREVO_API_KEY` | `EmailService.java:46,74` | `""` | Falls back to Resend -> Webhook -> SMTP (blocked on Render Free) | **Yes** (recommended HTTP mail) |
+| `RESEND_API_KEY` | `EmailService.java:49,80` | `""` | Alternative HTTP email API | Optional (if Brevo unset) |
+| `EMAIL_WEBHOOK_URL` | `EmailService.java:52,86` | `""` | Alternative webhook email sender | Optional |
+| `MAIL_FROM` | `EmailService.java:43,293` | `""` | Falls back to `MAIL_USERNAME`; **Brevo fails** if both unset | **Yes** (with Brevo) |
+| `MAIL_HOST` / `MAIL_PORT` | `application.properties:22-23` | `smtp.gmail.com` / `587` | Blocked by Render Free outbound firewall | No (use Brevo/Resend) |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | `EmailService.java:37,40,293` | `""` | SMTP fails on Render Free; `MAIL_USERNAME` used as `MAIL_FROM` fallback | Optional (`MAIL_FROM` preferred) |
+| `DEV_OTP_LOGGING` | `EmailService.java:55` | `false` | Never logs OTPs in prod (safe) | Yes (`false` in prod) |
+| `APP_SEED_ENABLED` | `DataSeeder.java:29` | `false` | Seeding disabled (safe) | Yes (`false` in prod) |
+| `APP_DEMO_VISIBLE` | `BookingService.java:80`, `ProviderService.java:29` | `false` | Demo providers hidden (safe) | Yes (`false` in prod) |
+| `DEMO_PROVIDER_PASSWORD` | `DataSeeder.java:37,275` | `""` | Skips demo seeding if empty | No in prod (dev only) |
+| `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` | `DataSeeder.java:40,43,150,153` | `""` | Skips admin bootstrap safely; existing admins untouched | Optional |
+| `APP_DISPATCH_ENABLED` | `DispatchService.java:40` | `false` | Scheduler stays off | Yes (`false` default) |
+| `APP_STUCK_MONITOR_ENABLED` | `StuckBookingMonitorService.java:22` | `false` | Scheduler stays off | Yes (`false` default) |
+| `APP_PROVIDER_STATS_ENABLED` | `ProviderStatsService.java:21` | `false` | Scheduler stays off | Yes (`false` default) |
+| `APP_BOOKING_MAX_EXTRA_PAISE` | `BookingService.java:83` | `5000000` | Caps extra charges at ₹50,000 | Optional |
+| `APP_BOOKING_MAX_CONCURRENT_REQUESTED` | `BookingService.java:86` | `3` | Caps concurrent REQUESTED bookings at 3 | Optional |
+| `APP_BOOKING_MAX_CANCELLATIONS_24H` | `BookingService.java:89` | `5` | Caps cancellations / 24h at 5 | Optional |
+| `APP_BOOKING_CONTACT_GRACE_SECONDS` | `BookingService.java:95` | `86400` | 24h contact grace after `COMPLETED` | Optional |
+| `APP_PRESENCE_TTL_SECONDS` | `BookingService.java:98`, `ProviderService.java:32` | `150` | 150s presence TTL | Optional |
+| `APP_PAYMENT_UTR_REGEX` | `BookingService.java:92` | `^[A-Za-z0-9]{12}$` | 12-char alphanumeric UTR regex | Optional |
+| `FIRESTORE_EMULATOR_HOST` | `FirebaseConfig.java:37` | *(unset)* | Connects to live Firestore unless set | Test/E2E only |
+| `PROD_PROJECT_IDS` | `E2eTestController.java:34` | `localgo-824dd` | Blocks `e2e` / tests from touching prod | Test/E2E only |
+
+
+B. SPECIFIC QUESTIONS WITH FILE:LINE EVIDENCE
+--------------------------------------------------------------------------------
+1. **Unused `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`**:
+   - **0 occurrences** in `backend/src/main/java`. There are **no JPA, JDBC, `DataSource`, `JdbcTemplate`, or JWT token code paths** anywhere in the backend (`backend/pom.xml:22` only has an unused `<jjwt.version>0.12.5</jjwt.version>` property).
+   - **Safe to delete from Render**: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`.
+
+2. **Legacy `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` vs `ADMIN_BOOTSTRAP_*`**:
+   - **0 occurrences** of `INITIAL_ADMIN_EMAIL` or `INITIAL_ADMIN_PASSWORD` in the codebase. Replaced by `ADMIN_BOOTSTRAP_EMAIL` (`DataSeeder.java:150`) and `ADMIN_BOOTSTRAP_PASSWORD` (`DataSeeder.java:153`).
+   - When `ADMIN_BOOTSTRAP_*` are empty, `DataSeeder.seedAdminAccount()` logs `"Skipping admin account bootstrap"` and returns (`DataSeeder.java:155-158`). Moreover, `DataSeeder` itself is disabled by default (`app.seed.enabled=false`, `DataSeeder.java:29`). Any existing production admin in Firebase Auth + `users/{uid}` continues working untouched.
+   - **Safe to delete from Render**: `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD`.
+
+3. **Email delivery on Render Free (`EmailService.java`)**:
+   - **Current SMTP vs HTTP**: `EmailService.java:92-129` falls back to SMTP (`smtp.gmail.com:587` in `application.properties:22-23`) ONLY when `BREVO_API_KEY`, `RESEND_API_KEY`, and `EMAIL_WEBHOOK_URL` are all empty. Because Render Free blocks outbound SMTP ports 25, 465, and 587, **OTP emails CANNOT work on Render Free via SMTP (`MAIL_USERNAME`/`MAIL_PASSWORD`)**.
+   - **HTTP API already implemented**: `EmailService.java:74-78,132-168` already implements Brevo's HTTPS v3 API (`https://api.brevo.com/v3/smtp/email` over port 443, which works on Render Free) when `BREVO_API_KEY` is set (and `Resend` at `80-84,170-203`).
+   - **Brevo setup & limits**: Free tier allows **300 emails/day**; requires `BREVO_API_KEY` and a verified sender email in `MAIL_FROM` (or `MAIL_USERNAME` fallback, `EmailService.java:293`).
+   - **Failure behavior**: `OtpService.java:74-76` calls `emailService.sendOtpEmail(...)` **before** `docRef.set(otpDoc)`. If sending fails, `EmailService` throws `BadRequestException` (HTTP 400 with descriptive error), **no OTP doc is saved**, and no 30s resend cooldown blocks the user from retrying.
+
+4. **How `FirebaseConfig` loads credentials on Render & key rotation**:
+   - When `FIREBASE_CREDENTIALS_JSON`, `FIREBASE_CREDENTIALS_PATH`, etc. are unset, `FirebaseConfig.java:91-96` calls `findRenderSecretFile()` (`FirebaseConfig.java:137-150`), which scans `/etc/secrets/` for `.json` files (preferring filenames containing `firebase`, else the first `.json` file).
+   - **Key rotation**: Replace the Render **Secret File** under `/etc/secrets/*.json` using the zero-downtime sequence in `docs/ROLLOUT_RUNBOOK.md` Section 2.5 (create new key -> update Render Secret File -> Manual Deploy & verify -> delete old key in GCP Console).
+
+5. **Render Environment Variables Checklist (before deploying new backend)**:
+   - **Site-breaking if missing**:
+     - `/etc/secrets/<firebase>.json` (Render Secret File) or `FIREBASE_CREDENTIALS_JSON`: backend fails to start (`IllegalStateException`).
+     - `CORS_ALLOWED_ORIGINS`: exact comma-separated Vercel origins (no trailing slash) — browser calls from all 3 Vercel apps are blocked if missing.
+     - `BREVO_API_KEY` + `MAIL_FROM`: OTP signup/recovery emails fail if missing (SMTP is blocked on Render Free).
+   - **Recommended explicit settings (safe defaults exist, set explicitly for clarity)**:
+     - `APP_CORS_ALLOW_PREVIEW=false`
+     - `APP_SEED_ENABLED=false`
+     - `APP_DEMO_VISIBLE=false`
+     - `DEV_OTP_LOGGING=false`
+   - **Optional**: `APP_BOOKING_CONTACT_GRACE_SECONDS` (86400), `APP_PRESENCE_TTL_SECONDS` (150), `APP_BOOKING_MAX_CONCURRENT_REQUESTED` (3), `APP_BOOKING_MAX_CANCELLATIONS_24H` (5), `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`.
+
+6. **Dockerfile & Render build-time variables**:
+   - Confirmed in `backend/Dockerfile:1-14`: `mvn dependency:go-offline -B` and `mvn clean package -DskipTests -B` require **zero** runtime env vars at build time, and line 7 explicitly runs `rm -f src/main/resources/*firebase-adminsdk*.json src/main/resources/*-credentials.json src/main/resources/serviceAccount*.json` so no credentials file is ever baked into the Docker image.
+================================================================================

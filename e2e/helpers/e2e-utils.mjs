@@ -31,6 +31,8 @@ const ALLOWED_CONSOLE_PATTERNS = [
   /Download the React DevTools/,
   // Leaflet tile loading failures in offline environments
   /tile\.openstreetmap\.org/,
+  // Chromium suspends background tab long-lived connections (Vite HMR / Firestore Listen) when switching contexts
+  /net::ERR_NETWORK_IO_SUSPENDED/,
 ];
 
 export function attachErrorListeners(page, options = {}) {
@@ -53,8 +55,9 @@ export function attachErrorListeners(page, options = {}) {
   page.on('requestfailed', (req) => {
     const url = req.url();
     if (ALLOWED_NETWORK_PATTERNS.some((re) => re.test(url))) return;
-    // Ignore aborted requests on page navigation
-    if (req.failure()?.errorText === 'net::ERR_ABORTED') return;
+    // Ignore aborted requests on page navigation or suspended background tab connections
+    const errText = req.failure()?.errorText || '';
+    if (errText === 'net::ERR_ABORTED' || errText === 'net::ERR_NETWORK_IO_SUSPENDED') return;
     errors.push(`REQUEST_FAILED: ${req.method()} ${url} (${req.failure()?.errorText})`);
   });
 

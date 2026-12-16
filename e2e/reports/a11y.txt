@@ -1,29 +1,52 @@
 LocalGo E2E Accessibility Audit (serious & critical @axe-core/playwright violations)
-Generated: 2026-12-16T10:20:19.725Z
+Generated: 2026-12-16T11:04:09.916Z
 ========================================================================
 
+[customer-app] dashboard (http://127.0.0.1:5173/dashboard)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+
+[customer-app] profile (http://127.0.0.1:5173/profile)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+
+[admin-app] dashboard (http://127.0.0.1:5175/dashboard)
+  0 serious/critical violations
+
+[admin-app] providers (http://127.0.0.1:5175/providers)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
+[provider-app] dashboard (http://127.0.0.1:5174/dashboard)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (3 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
+[provider-app] profile (http://127.0.0.1:5174/profile)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
 [customer-app] nearby-providers (http://127.0.0.1:5173/providers/nearby)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (3 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+  - [SERIOUS] nested-interactive: Interactive controls must not be nested (2 nodes)
+
+[customer-app] provider-detail (http://127.0.0.1:5173/providers/639JNg7q6v5jiHL5NaP0x7XEKAur)
   - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
   - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
   - [SERIOUS] nested-interactive: Interactive controls must not be nested (1 nodes)
 
-[customer-app] provider-detail (http://127.0.0.1:5173/providers/oef55jze4zb6NinzMAULhDNB72L9)
-  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
-  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
-  - [SERIOUS] nested-interactive: Interactive controls must not be nested (1 nodes)
-
-[customer-app] booking-flow (http://127.0.0.1:5173/book/oef55jze4zb6NinzMAULhDNB72L9?serviceId=ac-repair)
+[customer-app] booking-flow (http://127.0.0.1:5173/book/639JNg7q6v5jiHL5NaP0x7XEKAur?serviceId=ac-repair)
   - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
   - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
 
 [provider-app] requests (http://127.0.0.1:5174/requests)
-  0 serious/critical violations
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
 
-[customer-app] booking-detail-arrived (http://127.0.0.1:5173/bookings/ojpXrd76w23JpR7o3Zyv?confirmed=true)
-  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
+[customer-app] booking-detail-arrived (http://127.0.0.1:5173/bookings/SVFviHtQvuBMherJG9fY?confirmed=true)
   - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
 
-[provider-app] job-detail-completed (http://127.0.0.1:5174/jobs/ojpXrd76w23JpR7o3Zyv)
+[provider-app] job-detail-completed (http://127.0.0.1:5174/jobs/SVFviHtQvuBMherJG9fY)
   - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
   - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
 
