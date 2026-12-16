@@ -1,0 +1,16 @@
+{
+  "name": "localgo-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node run-e2e.mjs",
+    "test:pw": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@playwright/test": "^1.49.0",
+    "firebase": "^10.14.1",
+    "firebase-admin": "^12.7.0"
+  }
+}

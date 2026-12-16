@@ -1225,8 +1225,11 @@ public class BookingService {
         String addr = request.getAddress();
         if (addr != null && !addr.isBlank()) {
             String[] parts = addr.split(",");
-            if (parts.length >= 2) {
+            if (parts.length >= 3) {
                 return parts[parts.length - 2].trim() + ", " + parts[parts.length - 1].trim();
+            }
+            if (parts.length == 2) {
+                return parts[1].trim();
             }
         }
         return "Nearby service area";

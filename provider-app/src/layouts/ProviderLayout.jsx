@@ -194,7 +194,7 @@ export const ProviderLayout = () => {
   ];
 
   return (
-    <div className="min-h-screen flex bg-gray-50 dark:bg-brand-ink text-brand-ink dark:text-brand-white">
+    <div className="min-h-screen flex overflow-x-hidden bg-gray-50 dark:bg-brand-ink text-brand-ink dark:text-brand-white">
       {/* FIXED LEFT SIDEBAR (240px on lg and up) */}
       <aside className="hidden lg:flex lg:w-[240px] shrink-0 flex-col justify-between bg-brand-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-600/25 sticky top-0 h-screen p-4">
         <div className="space-y-6">
@@ -384,7 +384,7 @@ export const ProviderLayout = () => {
         </header>
 
         {/* Main Content Full Remaining Width with max-w-7xl + 24-32px desktop padding */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8">
           <div className="max-w-7xl mx-auto space-y-4">
             {available && (
               <div

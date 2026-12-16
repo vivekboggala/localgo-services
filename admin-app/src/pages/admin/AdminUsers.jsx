@@ -136,7 +136,11 @@ export const AdminUsers = () => {
 
       {loading ? (
         <div className="bg-brand-white rounded-card border border-gray-200 p-4 shadow-card">
-          {[1, 2, 3, 4, 5].map((i) => <SkeletonTableRow key={i} />)}
+          <table className="w-full">
+            <tbody>
+              {[1, 2, 3, 4, 5].map((i) => <SkeletonTableRow key={i} />)}
+            </tbody>
+          </table>
         </div>
       ) : loadError ? (
         <ErrorState message={loadError} onRetry={loadUsers} />

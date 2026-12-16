@@ -32,6 +32,14 @@ api.interceptors.request.use(
       config.url = `/api${config.url.startsWith('/') ? '' : '/'}${config.url}`;
     }
 
+    if (!auth?.currentUser && typeof auth?.authStateReady === 'function') {
+      try {
+        await auth.authStateReady();
+      } catch (e) {
+        // ignore readiness error
+      }
+    }
+
     let token = null;
     if (auth?.currentUser) {
       try {

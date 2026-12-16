@@ -57,9 +57,7 @@ public class ReviewService {
                 }
 
                 boolean paymentSubmittedOrConfirmed = PaymentStatus.PAID.name().equalsIgnoreCase(booking.getPaymentStatus())
-                        || booking.getPaymentSubmittedAt() != null
-                        || "CASH".equalsIgnoreCase(booking.getPaymentMethod())
-                        || "UPI".equalsIgnoreCase(booking.getPaymentMethod());
+                        || ("UPI".equalsIgnoreCase(booking.getPaymentMethod()) && booking.getPaymentSubmittedAt() != null);
                 if (!paymentSubmittedOrConfirmed) {
                     throw new BadRequestException("Payment must be submitted or confirmed before leaving a review.");
                 }

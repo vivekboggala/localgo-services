@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { notificationService } from '../services/notificationService';
 import { useAuth } from './useAuth';
 
@@ -11,7 +11,7 @@ export const useNotifications = () => {
 
   // Fallback initial fetch via REST
   const fetchUnreadCount = useCallback(async () => {
-    if (!isAuthenticated || !uid) return;
+    if (!isAuthenticated || !uid || !auth.currentUser) return;
     try {
       const count = await notificationService.getUnreadCount();
       setUnreadCount(typeof count === 'number' ? count : 0);
@@ -21,7 +21,7 @@ export const useNotifications = () => {
   }, [isAuthenticated, uid]);
 
   useEffect(() => {
-    if (!isAuthenticated || !uid) {
+    if (!isAuthenticated || !uid || !firebaseUser) {
       setUnreadCount(0);
       return;
     }

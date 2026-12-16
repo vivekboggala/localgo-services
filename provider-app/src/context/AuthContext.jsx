@@ -178,13 +178,13 @@ export const AuthProvider = ({ children }) => {
         await api.put('/provider/presence', { online: false }, { timeout: 4000 });
       } catch (e) {}
     }
-    try {
-      await signOut(auth);
-    } catch (e) {}
     setUser(null);
     setFirebaseUser(null);
     localStorage.removeItem('localgo_token');
     localStorage.removeItem('localgo_user');
+    try {
+      await signOut(auth);
+    } catch (e) {}
   };
 
   return (

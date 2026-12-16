@@ -172,13 +172,13 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    try {
-      await signOut(auth);
-    } catch (e) {}
     setUser(null);
     setFirebaseUser(null);
     localStorage.removeItem('localgo_token');
     localStorage.removeItem('localgo_user');
+    try {
+      await signOut(auth);
+    } catch (e) {}
   };
 
   return (

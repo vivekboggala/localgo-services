@@ -1,0 +1,7 @@
+{
+  "name": "localgo-monorepo",
+  "private": true,
+  "scripts": {
+    "e2e": "npm --prefix e2e run e2e"
+  }
+}

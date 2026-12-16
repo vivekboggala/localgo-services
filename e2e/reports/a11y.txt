@@ -1,0 +1,37 @@
+LocalGo E2E Accessibility Audit (serious & critical @axe-core/playwright violations)
+Generated: 2026-12-16T10:20:19.725Z
+========================================================================
+
+[customer-app] nearby-providers (http://127.0.0.1:5173/providers/nearby)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+  - [SERIOUS] nested-interactive: Interactive controls must not be nested (1 nodes)
+
+[customer-app] provider-detail (http://127.0.0.1:5173/providers/oef55jze4zb6NinzMAULhDNB72L9)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+  - [SERIOUS] nested-interactive: Interactive controls must not be nested (1 nodes)
+
+[customer-app] booking-flow (http://127.0.0.1:5173/book/oef55jze4zb6NinzMAULhDNB72L9?serviceId=ac-repair)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+
+[provider-app] requests (http://127.0.0.1:5174/requests)
+  0 serious/critical violations
+
+[customer-app] booking-detail-arrived (http://127.0.0.1:5173/bookings/ojpXrd76w23JpR7o3Zyv?confirmed=true)
+  - [SERIOUS] aria-command-name: ARIA commands must have an accessible name (2 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (2 nodes)
+
+[provider-app] job-detail-completed (http://127.0.0.1:5174/jobs/ojpXrd76w23JpR7o3Zyv)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
+[admin-app] bookings (http://127.0.0.1:5175/bookings)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
+[admin-app] reviews (http://127.0.0.1:5175/reviews)
+  - [SERIOUS] color-contrast: Elements must meet minimum color contrast ratio thresholds (1 nodes)
+  - [SERIOUS] label-content-name-mismatch: Elements must have their visible text as part of their accessible name (1 nodes)
+
